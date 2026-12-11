@@ -11,7 +11,7 @@ backends:
   image_size: 512
   vision_model: moondream
   vision_timeout_seconds: 180
-  vision_max_output_tokens: 256
+  vision_max_output_tokens: 512
   vision_reasoning_effort: low
   vision_ollama_url: http://localhost:11434
   vision_base_url_env: VISION_API_BASE_URL

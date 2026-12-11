@@ -513,7 +513,10 @@ def test_vision_http_backends_send_images_and_validate_json(tmp_path: Path) -> N
         notes = backend.analyze(image_path, {"title": "Study"})
         payload = json.loads(urlopen.call_args.args[0].data)
         assert base64.b64decode(payload["messages"][0]["images"][0]) == image_bytes
-        assert payload["format"] == "json"
+        assert payload["format"]["required"] == [
+            "composition", "palette", "technique", "mood", "what_i_could_learn"
+        ]
+        assert payload["format"]["additionalProperties"] is False
         assert payload["keep_alive"] == 0
     assert notes.composition == "A centered form."
 
@@ -562,7 +565,7 @@ def test_vision_factory_uses_configured_gemini_settings(
 
     assert isinstance(backend, OpenAICompatibleVision)
     assert backend.timeout_seconds == 180
-    assert backend.max_output_tokens == 256
+    assert backend.max_output_tokens == config.backends.vision_max_output_tokens
     assert backend.reasoning_effort == "low"
 
 
