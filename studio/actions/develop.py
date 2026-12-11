@@ -38,6 +38,7 @@ class DevelopAction(StubAction):
                 parent is None
                 or parent["status"] != "draft"
                 or parent["stage"] not in {"sketch", "developed"}
+                or (parent["decision"] or {}).get("choice", "revise") != "revise"
             ):
                 parent = None
         if parent is None:
@@ -69,6 +70,11 @@ class DevelopAction(StubAction):
             int(parent["id"]),
             ctx,
         )
+        superseded = (parent.get("decision") or {}).get("choice") == "revise"
+        if superseded:
+            # The revision replaces its parent in the workflow; the parent stays on
+            # disk and in the lineage but is no longer an active draft.
+            db.set_artwork_status(int(parent["id"]), "archived")
         relative_path = image_path.relative_to(project_root).as_posix()
         return ActionResult(
             status="ok",
@@ -79,6 +85,7 @@ class DevelopAction(StubAction):
             data={
                 "artwork_id": artwork_id,
                 "parent_id": int(parent["id"]),
+                "parent_archived_as_revised": superseded,
                 "stage": "developed",
                 "title": plan.title,
                 "artist_note": plan.artist_note,

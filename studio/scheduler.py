@@ -1,5 +1,6 @@
 """Plain tick loop and action execution."""
 
+import json
 import random
 import time
 import traceback
@@ -13,8 +14,10 @@ from .backends.llm import LLMBackend, StubLLM
 from .backends.image_embedding import ImageEmbedder, create_image_embedder
 from .backends.vision import VisionBackend, VisionNotes, create_vision_backend
 from .config import StudioConfig
+from .actions.decide import QUEUED_ACTION_KEY
 from .db import Database
-from .decision import DecisionEngine
+from .decision import DecisionEngine, DecisionOutput
+from .gallery import build_gallery
 from .logging_utils import StudioLogger
 from .memory.consolidate import consolidate
 from .memory.diary import Diary
@@ -126,7 +129,32 @@ class Scheduler:
         model_name: str,
         metadata: dict[str, Any],
     ) -> None:
-        """Mirror vectors into Chroma's images collection when configured."""
+        """Mirror a studied source's vector into Chroma's images collection."""
+        self._index_image(f"source-{source_id}", embedding, model_name, metadata)
+
+    def _store_artwork_embedding(
+        self,
+        artwork_id: int,
+        embedding: list[float],
+        model_name: str,
+        metadata: dict[str, Any],
+    ) -> None:
+        """Mirror one of the studio's own works into Chroma's images collection."""
+        self._index_image(
+            f"artwork-{artwork_id}",
+            embedding,
+            model_name,
+            {**metadata, "kind": "own_work", "artwork_id": artwork_id},
+        )
+
+    def _index_image(
+        self,
+        image_id: str,
+        embedding: list[float],
+        model_name: str,
+        metadata: dict[str, Any],
+    ) -> None:
+        """Upsert one vector into Chroma's images collection when Chroma is enabled."""
         if self.config.memory.backend == "stub":
             return
         if self.image_index is None:
@@ -143,9 +171,9 @@ class Scheduler:
         }
         string_metadata["embedding_model"] = model_name
         self.image_index.add(
-            image_id=f"source-{source_id}",
+            image_id=image_id,
             embedding=embedding,
-            document=str(metadata.get("title") or f"Source image {source_id}"),
+            document=str(metadata.get("title") or image_id),
             metadata=string_metadata,
         )
 
@@ -242,6 +270,7 @@ class Scheduler:
             "retrieved_memories": retrieved_memories,
             "artistic_statement": artistic_statement,
             "remaining_caps": caps,
+            "queued_action": self.db.get_state().get(QUEUED_ACTION_KEY) or None,
         }
 
     def _generate_action_llm(self, prompt: dict[str, Any]) -> str:
@@ -251,6 +280,42 @@ class Scheduler:
             raise RuntimeError("The daily LLM call cap has been reached.")
         self.db.increment_cap(today_key(), "llm_calls")
         return self.llm.generate(prompt)
+
+    def _take_queued_action(
+        self,
+        allowed_names: set[str],
+    ) -> tuple[str, dict[str, Any]] | None:
+        """Return and clear a still-valid queued action that is allowed right now.
+
+        A queued action that is merely not allowed yet (low energy, cap reached) stays
+        queued; one that is malformed or whose artwork moved on is discarded.
+        """
+        raw = self.db.get_state().get(QUEUED_ACTION_KEY)
+        if not raw:
+            return None
+        try:
+            queued = json.loads(raw)
+            action_name = queued["action"]
+            params = queued["params"]
+            artwork_id = params["artwork_id"]
+            if action_name != "develop" or not isinstance(artwork_id, int):
+                raise ValueError("unsupported queued action")
+        except (ValueError, KeyError, TypeError):
+            self.db.delete_state(QUEUED_ACTION_KEY)
+            return None
+        artwork = self.db.get_artwork(artwork_id)
+        still_valid = (
+            artwork is not None
+            and artwork["status"] == "draft"
+            and (artwork["decision"] or {}).get("choice") == "revise"
+        )
+        if not still_valid:
+            self.db.delete_state(QUEUED_ACTION_KEY)
+            return None
+        if action_name not in allowed_names:
+            return None
+        self.db.delete_state(QUEUED_ACTION_KEY)
+        return action_name, params
 
     def run_tick(
         self,
@@ -286,6 +351,14 @@ class Scheduler:
                 return tick_id
             action_name = force_action
             params = action_params or {}
+        elif not dry_run and (queued := self._take_queued_action(allowed_names)) is not None:
+            action_name, params = queued
+            output = DecisionOutput(
+                action=action_name,
+                reasoning="Running the action queued by an earlier decision.",
+                params=params,
+                expected_next=None,
+            )
         else:
             llm_budget = remaining_cap(self.db, self.config, "llm_calls")
             output, call_count, decision_error = self.decision.choose(
@@ -333,6 +406,10 @@ class Scheduler:
                         "max_disk_bytes": int(
                             self.config.safety.max_disk_gb * 1024**3
                         ),
+                        "store_artwork_embedding": self._store_artwork_embedding,
+                        "require_human_approval": self.config.safety.require_human_approval,
+                        "max_revisions": self.config.review.max_revisions,
+                        "build_gallery": lambda: build_gallery(self.project_root, self.db),
                     },
                 )
                 status = result.status

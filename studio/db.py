@@ -2,9 +2,22 @@
 
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+ARTWORK_STATUSES = {"draft", "pending", "published", "archived", "discarded"}
+ARTWORK_COLUMNS = (
+    "id, parent_id, path, prompt, params_json, stage, status, created_at, "
+    "critique_json, decision_json, publication_json"
+)
+# Columns added after Phase 3; created on demand so older databases keep working.
+ARTWORK_MIGRATION_COLUMNS = {
+    "decision_json": "TEXT",
+    "publication_json": "TEXT",
+}
 
 
 def utc_now() -> str:
@@ -18,12 +31,21 @@ class Database:
     def __init__(self, path: Path):
         self.path = path
 
-    def connect(self) -> sqlite3.Connection:
-        """Create a connection with named-column access."""
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        """Open a connection, commit on success or roll back on error, then close it.
+
+        sqlite3's own ``with connection`` only commits; closing explicitly matters on
+        Windows, where an open handle blocks deleting or replacing the database file.
+        """
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path)
         connection.row_factory = sqlite3.Row
-        return connection
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def initialize(self) -> None:
         """Create all Phase 0 tables and indexes."""
@@ -97,6 +119,12 @@ class Database:
                     created_at TEXT NOT NULL,
                     critique_json TEXT
                 );
+                CREATE TABLE IF NOT EXISTS artwork_embeddings (
+                    artwork_id INTEGER PRIMARY KEY REFERENCES artworks(id),
+                    embedding_json TEXT NOT NULL,
+                    embedding_model TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS caps (
                     day TEXT NOT NULL,
                     action TEXT NOT NULL,
@@ -105,6 +133,15 @@ class Database:
                 );
                 """
             )
+            existing = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(artworks)").fetchall()
+            }
+            for column, column_type in ARTWORK_MIGRATION_COLUMNS.items():
+                if column not in existing:
+                    connection.execute(
+                        f"ALTER TABLE artworks ADD COLUMN {column} {column_type}"
+                    )
 
     def initialize_state(self, starting_energy: float) -> None:
         """Insert initial state values without overwriting existing state."""
@@ -421,7 +458,7 @@ class Database:
         """Persist a generated artwork and return its database ID."""
         if stage not in {"sketch", "developed", "final"}:
             raise ValueError("Artwork stage must be sketch, developed, or final.")
-        if status not in {"draft", "published", "archived", "discarded", "pending"}:
+        if status not in ARTWORK_STATUSES:
             raise ValueError("Unsupported artwork status.")
         with self.connect() as connection:
             cursor = connection.execute(
@@ -442,46 +479,205 @@ class Database:
             )
             return int(cursor.lastrowid)
 
-    def get_artwork(self, artwork_id: int) -> dict[str, Any] | None:
-        """Return one artwork with decoded generation parameters and critique."""
-        with self.connect() as connection:
-            row = connection.execute(
-                """
-                SELECT id, parent_id, path, prompt, params_json, stage, status,
-                       created_at, critique_json
-                FROM artworks WHERE id = ?
-                """,
-                (artwork_id,),
-            ).fetchone()
-        if row is None:
-            return None
+    @staticmethod
+    def _decode_artwork(row: sqlite3.Row) -> dict[str, Any]:
+        """Decode an artworks row's JSON columns into Python values."""
         artwork = dict(row)
         artwork["params"] = json.loads(artwork.pop("params_json"))
-        critique_json = artwork.pop("critique_json")
-        artwork["critique"] = json.loads(critique_json) if critique_json else None
+        for column, key in (
+            ("critique_json", "critique"),
+            ("decision_json", "decision"),
+            ("publication_json", "publication"),
+        ):
+            raw = artwork.pop(column, None)
+            artwork[key] = json.loads(raw) if raw else None
         return artwork
 
-    def developable_artworks(self, limit: int = 20) -> list[dict[str, Any]]:
-        """List draft sketches and developed works, newest first."""
+    def _query_artworks(self, where: str, params: tuple[Any, ...], limit: int) -> list[dict[str, Any]]:
+        """Return decoded artworks matching a fixed WHERE clause, newest first."""
         if limit < 1:
             raise ValueError("Artwork result limit must be at least 1.")
         with self.connect() as connection:
             rows = connection.execute(
-                """
-                SELECT id, parent_id, path, prompt, params_json, stage, status, created_at
-                FROM artworks
-                WHERE status = 'draft' AND stage IN ('sketch', 'developed')
-                ORDER BY id DESC
-                LIMIT ?
-                """,
-                (limit,),
+                f"SELECT {ARTWORK_COLUMNS} FROM artworks WHERE {where} "
+                "ORDER BY id DESC LIMIT ?",
+                (*params, limit),
             ).fetchall()
-        artworks = []
-        for row in rows:
-            artwork = dict(row)
-            artwork["params"] = json.loads(artwork.pop("params_json"))
-            artworks.append(artwork)
-        return artworks
+        return [self._decode_artwork(row) for row in rows]
+
+    def get_artwork(self, artwork_id: int) -> dict[str, Any] | None:
+        """Return one artwork with decoded parameters, critique, and decision."""
+        with self.connect() as connection:
+            row = connection.execute(
+                f"SELECT {ARTWORK_COLUMNS} FROM artworks WHERE id = ?",
+                (artwork_id,),
+            ).fetchone()
+        return self._decode_artwork(row) if row else None
+
+    def developable_artworks(self, limit: int = 20) -> list[dict[str, Any]]:
+        """List undecided or revise-marked draft sketches and developed works."""
+        return self._query_artworks(
+            "status = 'draft' AND stage IN ('sketch', 'developed') AND ("
+            "decision_json IS NULL "
+            "OR json_extract(decision_json, '$.choice') = 'revise')",
+            (),
+            limit,
+        )
+
+    def uncritiqued_artworks(self, limit: int = 20) -> list[dict[str, Any]]:
+        """List draft artworks that have not been critiqued yet."""
+        return self._query_artworks(
+            "status = 'draft' AND critique_json IS NULL",
+            (),
+            limit,
+        )
+
+    def undecided_artworks(self, limit: int = 20) -> list[dict[str, Any]]:
+        """List critiqued draft artworks that have no decision yet."""
+        return self._query_artworks(
+            "status = 'draft' AND critique_json IS NOT NULL AND decision_json IS NULL",
+            (),
+            limit,
+        )
+
+    def publishable_artworks(self, limit: int = 20) -> list[dict[str, Any]]:
+        """List draft artworks whose decision was to publish."""
+        return self._query_artworks(
+            "status = 'draft' AND json_extract(decision_json, '$.choice') = 'publish'",
+            (),
+            limit,
+        )
+
+    def published_artworks(self) -> list[dict[str, Any]]:
+        """Return every published artwork, newest first."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                f"SELECT {ARTWORK_COLUMNS} FROM artworks "
+                "WHERE status = 'published' ORDER BY id DESC"
+            ).fetchall()
+        return [self._decode_artwork(row) for row in rows]
+
+    def list_artworks(self, limit: int = 20) -> list[dict[str, Any]]:
+        """Return the most recent artworks in chronological order."""
+        return list(reversed(self._query_artworks("1 = 1", (), limit)))
+
+    def _update_artwork(self, artwork_id: int, assignments: dict[str, Any]) -> None:
+        """Update fixed artwork columns, failing when the artwork does not exist."""
+        allowed = {"status", "critique_json", "decision_json", "publication_json"}
+        if not assignments or not set(assignments) <= allowed:
+            raise ValueError("Unsupported artwork update.")
+        if "status" in assignments and assignments["status"] not in ARTWORK_STATUSES:
+            raise ValueError("Unsupported artwork status.")
+        columns = ", ".join(f"{column} = ?" for column in assignments)
+        with self.connect() as connection:
+            cursor = connection.execute(
+                f"UPDATE artworks SET {columns} WHERE id = ?",
+                (*assignments.values(), artwork_id),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError(f"Artwork {artwork_id} does not exist.")
+
+    def set_critique(self, artwork_id: int, critique: dict[str, Any]) -> None:
+        """Store a critique for one artwork."""
+        self._update_artwork(
+            artwork_id, {"critique_json": json.dumps(critique, ensure_ascii=False)}
+        )
+
+    def set_decision(
+        self,
+        artwork_id: int,
+        decision: dict[str, Any],
+        status: str | None = None,
+    ) -> None:
+        """Store a review decision and optionally change the artwork's status."""
+        assignments: dict[str, Any] = {
+            "decision_json": json.dumps(decision, ensure_ascii=False)
+        }
+        if status is not None:
+            assignments["status"] = status
+        self._update_artwork(artwork_id, assignments)
+
+    def set_publication(
+        self,
+        artwork_id: int,
+        publication: dict[str, Any],
+        status: str,
+    ) -> None:
+        """Store title and artist's note and set published, pending, or archived."""
+        if status not in {"published", "pending", "archived"}:
+            raise ValueError("Publication status must be published, pending, or archived.")
+        self._update_artwork(
+            artwork_id,
+            {
+                "publication_json": json.dumps(publication, ensure_ascii=False),
+                "status": status,
+            },
+        )
+
+    def set_artwork_status(self, artwork_id: int, status: str) -> None:
+        """Change one artwork's status."""
+        self._update_artwork(artwork_id, {"status": status})
+
+    def artwork_lineage(self, artwork_id: int, max_depth: int = 100) -> list[dict[str, Any]]:
+        """Return ancestors of an artwork, nearest parent first, guarding against cycles."""
+        lineage: list[dict[str, Any]] = []
+        seen = {artwork_id}
+        current = self.get_artwork(artwork_id)
+        while current is not None and current["parent_id"] is not None:
+            parent_id = int(current["parent_id"])
+            if parent_id in seen or len(lineage) >= max_depth:
+                break
+            seen.add(parent_id)
+            current = self.get_artwork(parent_id)
+            if current is not None:
+                lineage.append(current)
+        return lineage
+
+    def add_artwork_embedding(
+        self,
+        artwork_id: int,
+        embedding: list[float],
+        embedding_model: str,
+    ) -> None:
+        """Store or replace the image feature vector of one of the studio's works."""
+        with self.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO artwork_embeddings(
+                    artwork_id, embedding_json, embedding_model, created_at
+                ) VALUES (?, ?, ?, ?)
+                ON CONFLICT(artwork_id) DO UPDATE SET
+                    embedding_json = excluded.embedding_json,
+                    embedding_model = excluded.embedding_model,
+                    created_at = excluded.created_at
+                """,
+                (artwork_id, json.dumps(embedding), embedding_model, utc_now()),
+            )
+
+    def artwork_embeddings(
+        self,
+        embedding_model: str,
+        exclude_id: int | None = None,
+    ) -> list[tuple[int, list[float]]]:
+        """Return stored own-work vectors made with the same embedding model."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT artwork_id, embedding_json FROM artwork_embeddings
+                WHERE embedding_model = ? AND artwork_id != ?
+                ORDER BY artwork_id
+                """,
+                (embedding_model, -1 if exclude_id is None else exclude_id),
+            ).fetchall()
+        return [
+            (int(row["artwork_id"]), json.loads(row["embedding_json"]))
+            for row in rows
+        ]
+
+    def delete_state(self, key: str) -> None:
+        """Remove one state value if present."""
+        with self.connect() as connection:
+            connection.execute("DELETE FROM state WHERE key = ?", (key,))
 
     def cap_count(self, day: str, action: str) -> int:
         """Get today's count for one action or LLM calls."""

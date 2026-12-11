@@ -106,6 +106,45 @@ class StubLLM:
                     "operations": operations,
                 }
             )
+        if task == "critique":
+            # Deterministic: originality follows the measured novelty.
+            novelty = float(context.get("novelty", 1.0))
+            return json.dumps(
+                {
+                    "scores": {
+                        "composition": 7,
+                        "color": 7,
+                        "originality": max(1, min(10, round(2 + 7 * novelty))),
+                        "coherence": 7,
+                        "technical_quality": 7,
+                    },
+                    "summary": "Balanced shapes with a calm palette; the forms read clearly.",
+                    "suggestions": "Vary the scale of the main forms to add tension.",
+                }
+            )
+        if task == "artwork_decision":
+            overall = float(context.get("overall") or 0)
+            choices = context.get("allowed_choices") or ["archive"]
+            if overall >= 7 and "publish" in choices:
+                choice = "publish"
+            elif overall >= 5 and "revise" in choices:
+                choice = "revise"
+            else:
+                choice = "archive" if "archive" in choices else choices[0]
+            return json.dumps(
+                {
+                    "choice": choice,
+                    "reasoning": f"A stub decision based on an overall score of {overall}.",
+                }
+            )
+        if task == "publication":
+            title = str(context.get("working_title") or "Untitled")[:100]
+            return json.dumps(
+                {
+                    "title": title,
+                    "artist_note": "I wanted the forms to rest quietly against open space.",
+                }
+            )
         allowed = context.get("allowed_actions", [])
         if not allowed:
             action = "rest"

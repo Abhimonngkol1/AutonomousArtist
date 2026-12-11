@@ -51,5 +51,10 @@ safety:
     seek_inspiration: 20
     study_artwork: 20
 
+review:
+  # A work can be revised this many times along its lineage before
+  # decide must publish, archive, or discard it.
+  max_revisions: 3
+
 state:
   starting_energy: 100

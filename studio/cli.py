@@ -4,6 +4,7 @@ import argparse
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import urllib.error
 import urllib.request
@@ -11,7 +12,8 @@ from pathlib import Path
 
 from .backends.llm import StubLLM, create_llm_backend
 from .config import load_config
-from .db import Database
+from .db import Database, utc_now
+from .gallery import build_gallery
 from .memory.consolidate import consolidate
 from .memory.diary import Diary
 from .memory.semantic import create_memory
@@ -55,6 +57,17 @@ def _parser() -> argparse.ArgumentParser:
     diary_parser = subparsers.add_parser("diary", help="Show recent diary entries")
     diary_parser.add_argument("--last", type=int, default=5)
     subparsers.add_parser("consolidate", help="Consolidate recent events into memories")
+    artworks_parser = subparsers.add_parser("artworks", help="List recent artworks")
+    artworks_parser.add_argument("--last", type=int, default=20)
+    approve_parser = subparsers.add_parser("approve", help="Publish a pending artwork")
+    approve_parser.add_argument("artwork_id", type=int)
+    reject_parser = subparsers.add_parser("reject", help="Archive a pending artwork")
+    reject_parser.add_argument("artwork_id", type=int)
+    subparsers.add_parser("build-gallery", help="Write data/gallery/index.html")
+    reset_parser = subparsers.add_parser("reset", help="Delete everything under data/")
+    reset_parser.add_argument(
+        "--yes", action="store_true", help="Confirm deleting the studio's data"
+    )
     return parser
 
 
@@ -257,6 +270,8 @@ def _show_status(config, db: Database) -> None:
     for action, limit in sorted(config.safety.daily_caps.items()):
         remaining = remaining_cap(db, config, action)
         print(f"  {action}: {limit - (remaining or 0)}/{limit}")
+    queued = state.get("queued_action")
+    print(f"Queued action: {queued or '(none)'}")
     counts = db.artwork_counts()
     print("Artworks by status:")
     if counts:
@@ -282,6 +297,74 @@ def _show_events(db: Database, limit: int) -> None:
         )
 
 
+def _show_artworks(db: Database, limit: int) -> None:
+    if limit < 1:
+        raise ValueError("--last must be at least 1")
+    artworks = db.list_artworks(limit)
+    if not artworks:
+        print("No artworks yet.")
+        return
+    print(f"{'ID':>4} {'PARENT':>6} {'STAGE':<10} {'STATUS':<10} {'DECISION':<9} {'SCORE':>5} TITLE")
+    for artwork in artworks:
+        critique = artwork["critique"] or {}
+        decision = (artwork["decision"] or {}).get("choice", "")
+        title = (artwork["publication"] or {}).get("title") or (
+            artwork["params"].get("plan") or {}
+        ).get("title", "")
+        score = critique.get("overall")
+        print(
+            f"{artwork['id']:>4} {artwork['parent_id'] or '':>6} {artwork['stage']:<10} "
+            f"{artwork['status']:<10} {decision:<9} "
+            f"{'' if score is None else score:>5} {title}"
+        )
+
+
+def _review_pending(project_root: Path, db: Database, artwork_id: int, approve: bool) -> None:
+    """Approve or reject a pending artwork and record the choice as an event."""
+    artwork = db.get_artwork(artwork_id)
+    if artwork is None:
+        raise ValueError(f"Artwork {artwork_id} does not exist.")
+    if artwork["status"] != "pending":
+        raise ValueError(
+            f"Artwork {artwork_id} is {artwork['status']}, not pending approval."
+        )
+    publication = dict(artwork["publication"] or {})
+    action = "approve" if approve else "reject"
+    if approve:
+        publication["published_at"] = utc_now()
+        db.set_publication(artwork_id, publication, "published")
+        summary = f"Approved and published artwork {artwork_id}."
+    else:
+        publication["rejected_at"] = utc_now()
+        db.set_publication(artwork_id, publication, "archived")
+        summary = f"Rejected artwork {artwork_id}; it is archived."
+    tick_id = db.create_tick("cli")
+    db.add_event(
+        tick_id, action, {"artwork_id": artwork_id}, {"summary": summary}, "ok", None, 0.0
+    )
+    db.finish_tick(tick_id, action, "ok")
+    print(summary)
+    if approve:
+        print(f"Gallery: {_console_path(build_gallery(project_root, db))}")
+
+
+def _reset_data(project_root: Path, confirmed: bool) -> None:
+    """Delete the project's data folder, refusing anything outside the project."""
+    root = project_root.resolve()
+    data_dir = (root / "data").resolve()
+    if data_dir.parent != root or data_dir.name != "data":
+        raise ValueError(f"Refusing to delete unexpected data path: {data_dir}")
+    if not confirmed:
+        print(
+            f"This deletes everything in {_console_path(data_dir)} (database, images, "
+            "memories, logs, gallery). Re-run with `reset --yes` to confirm."
+        )
+        return
+    if data_dir.exists():
+        shutil.rmtree(data_dir)
+    print(f"Deleted {_console_path(data_dir)}")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run a CLI command and return its process exit code."""
     parser = _parser()
@@ -303,6 +386,13 @@ def main(argv: list[str] | None = None) -> int:
             llm=llm,
         )
 
+        if args.command == "reset":
+            # Handled before any other command touches the data folder.
+            _reset_data(project_root, args.yes)
+            if args.yes:
+                scheduler.initialize()
+                print("Re-initialized an empty studio.")
+            return 0
         if args.command == "init":
             scheduler.initialize()
             print(f"Initialized studio at {_console_path(project_root)}")
@@ -372,6 +462,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Consolidated {len(memories)} memories:")
             for item in memories:
                 print(f"- {item}")
+        elif args.command == "artworks":
+            scheduler.initialize()
+            _show_artworks(db, args.last)
+        elif args.command in {"approve", "reject"}:
+            scheduler.initialize()
+            _review_pending(project_root, db, args.artwork_id, args.command == "approve")
+        elif args.command == "build-gallery":
+            scheduler.initialize()
+            print(f"Gallery: {_console_path(build_gallery(project_root, db))}")
         return 0
     except (OSError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)

@@ -1,9 +1,10 @@
 # Studio
 
 Studio is a local Python project for an autonomous artist that makes one
-decision per tick. Phases 0-3 provide a runnable foundation, local memory,
+decision per tick. Phases 0-4 provide a runnable foundation, local memory,
 configurable model backends, open-access inspiration and study, sourced
-research, and a lightweight local drawing backend.
+research, a lightweight local drawing backend, and self-critique, review
+decisions, publishing, and a static local gallery.
 
 ## Requirements
 
@@ -266,6 +267,71 @@ run Ollama. Otherwise the stub LLM keeps the workflow offline and deterministic.
    `studio/living_artists.txt`; it should fail before an LLM call or file write.
 5. Run `pytest` to verify the Phase 0-3 tests. These tests use stub backends
    and do not call Ollama or hosted APIs.
+
+## Phase 4: critique, decisions, publishing, and the gallery
+
+Each artwork moves through a small review workflow:
+
+```
+experiment/develop -> critique -> decide -> publish -> (approve) -> gallery
+                                     |-> revise -> develop (queued) -> critique ...
+                                     |-> archive / discard
+```
+
+- **critique** scores an uncritiqued draft from 1 to 10 on composition, color,
+  originality, coherence with the artistic statement, and technical quality,
+  using the vision backend's notes plus the LLM. It also computes a novelty score:
+  `1 - max cosine similarity` between this work's image embedding and every
+  earlier own work embedded with the same model (1.0 when there is nothing to
+  compare). The critique is saved on the artwork and summarized into memory.
+- **decide** chooses publish, revise, archive, or discard for a critiqued work.
+  `revise` queues a `develop` of that work; the next tick runs it (when energy and
+  caps allow) instead of asking the LLM, and the revised parent is archived once
+  its child exists. `review.max_revisions` (default 3) limits how deep a lineage
+  can get before revise is no longer offered.
+- **publish** writes a public title and artist's note (falling back to the
+  drawing plan's title if the model's text is invalid or names a blocklisted
+  artist), then rebuilds the gallery. With `safety.require_human_approval: true`
+  the work becomes `pending` until you approve or reject it.
+
+Archived, discarded, and rejected works keep their PNG files and records.
+
+```powershell
+python -m studio tick --once --force-action experiment
+python -m studio tick --once --force-action critique
+python -m studio tick --once --force-action decide
+python -m studio tick --once --force-action publish
+python -m studio artworks --last 10      # IDs, lineage, status, decision, score
+python -m studio approve 1               # pending -> published, rebuilds gallery
+python -m studio reject 2                # pending -> archived
+python -m studio build-gallery           # writes data/gallery/index.html
+python -m studio reset --yes             # deletes data/ and re-initializes
+```
+
+Pass `--params '{"artwork_id": 3}'` to critique, decide, or publish a specific
+work; the ID must be eligible for that step. `status` shows any queued action.
+Open `data/gallery/index.html` in a browser; it lists published works newest
+first with their critique and earlier versions, and links to `diary.html`.
+`reset` without `--yes` only prints what it would delete.
+
+With the stub image embedder (`image_embeddings.backend: stub`) novelty compares
+8×8 color grids, which only detects near-identical images. Use `open_clip` for a
+meaningful visual similarity. The stub LLM draws the same plan every time, so
+with stubs a second sketch scores novelty ≈ 0 and is sent back for revision.
+
+### Phase 4 manual checklist
+
+1. Run the four forced ticks above, then `python -m studio artworks`; the work
+   should show a score and `publish` decision.
+2. Open `data/gallery/index.html` and `diary.html` in a browser.
+3. Force another experiment and critique it: novelty should be near 0 and the
+   nearest artwork should be the first one.
+4. Force `decide` on it; with the stub LLM it chooses `revise`. Run
+   `python -m studio status` to see the queued action, then
+   `python -m studio tick --once` and confirm it ran `develop` with that parent.
+5. Set `safety.require_human_approval: true`, publish a work, confirm it is
+   `pending` and absent from the gallery, then `approve` it.
+6. Run `python -m studio reset` (no `--yes`) and confirm nothing was deleted.
 
 ## Development
 

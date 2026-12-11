@@ -100,6 +100,14 @@ class SafetyConfig(BaseModel):
         return self
 
 
+class ReviewConfig(BaseModel):
+    """Limits for critique, decision, and revision loops."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_revisions: int = Field(default=3, ge=0, le=10)
+
+
 class StateConfig(BaseModel):
     """Initial state values."""
 
@@ -119,6 +127,7 @@ class StudioConfig(BaseModel):
     image_embeddings: ImageEmbeddingConfig = Field(default_factory=ImageEmbeddingConfig)
     scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
+    review: ReviewConfig = Field(default_factory=ReviewConfig)
     state: StateConfig = Field(default_factory=StateConfig)
 
 
