@@ -1,0 +1,7 @@
+backends:
+  llm: openai_compatible
+  llm_model: openai/gpt-oss-120b
+  openai_base_url_env: GROQ_BASE_URL
+  openai_api_key_env: GROQ_API_KEY
+  request_timeout_seconds: 45
+  max_output_tokens: 384

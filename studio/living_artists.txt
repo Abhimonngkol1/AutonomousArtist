@@ -1,0 +1,5 @@
+# One living artist or public artist name per line; matched case-insensitively.
+Yayoi Kusama
+Ai Weiwei
+Takashi Murakami
+Jeff Koons

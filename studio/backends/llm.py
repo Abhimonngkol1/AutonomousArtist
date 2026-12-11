@@ -1,0 +1,264 @@
+"""LLM interface and a deterministic-dependency-free stub backend."""
+
+import json
+import os
+import random
+import urllib.error
+import urllib.request
+from typing import Any, Protocol
+
+from ..config import BackendConfig
+
+
+class LLMBackend(Protocol):
+    """Interface used by the decision engine."""
+
+    def generate(self, context: dict[str, Any]) -> str:
+        """Return a serialized decision."""
+
+
+class StubLLM:
+    """Choose randomly from actions that the scheduler has allowed."""
+
+    def __init__(self, seed: int | None = None):
+        self._random = random.Random(seed)
+
+    def generate(self, context: dict[str, Any]) -> str:
+        task = context.get("task")
+        if task == "reflection":
+            return json.dumps(
+                {
+                    "reflection": "I am learning to balance curiosity with patient observation.",
+                    "statement": "I explore quiet forms, restrained palettes, and deliberate variation.",
+                }
+            )
+        if task == "consolidation":
+            return json.dumps(
+                {
+                    "memories": [
+                        "I return to restrained palettes when exploring a new subject.",
+                        "I learn by varying one compositional choice at a time.",
+                        "I value quiet visual balance over unnecessary detail.",
+                    ]
+                }
+            )
+        if task == "research":
+            return json.dumps(
+                {
+                    "summary": "A concise stub summary of the researched art topic.",
+                    "key_points": [
+                        "The topic describes a visual or historical art concept.",
+                        "Artists apply the idea through composition and material choices.",
+                    ],
+                }
+            )
+        if task == "artwork_plan":
+            stage = context.get("artwork_stage", "sketch")
+            operations = [
+                {
+                    "kind": "ellipse",
+                    "points": [[650, 160], [850, 360]],
+                    "fill": "#D99A57",
+                },
+                {
+                    "kind": "polygon",
+                    "points": [
+                        [0, 620],
+                        [260, 480],
+                        [520, 670],
+                        [760, 500],
+                        [1000, 620],
+                        [1000, 1000],
+                        [0, 1000],
+                    ],
+                    "fill": "#52766B",
+                },
+                {
+                    "kind": "line",
+                    "points": [[80, 820], [320, 740], [540, 840], [900, 720]],
+                    "fill": "#D7C18D",
+                    "width": 8,
+                },
+            ]
+            if stage != "sketch":
+                operations.append(
+                    {
+                        "kind": "line",
+                        "points": [[120, 900], [400, 860], [700, 930], [940, 850]],
+                        "fill": "#E8D8B9",
+                        "width": 4,
+                    }
+                )
+            return json.dumps(
+                {
+                    "title": (
+                        "Quiet Forms Study"
+                        if stage == "sketch"
+                        else "Layered Quiet Forms"
+                    ),
+                    "artist_note": (
+                        "A small study in balanced shapes, soft contrast, and open space."
+                    ),
+                    "composition": (
+                        "Warm circular forms sit above a layered, asymmetrical landscape."
+                    ),
+                    "background": "#F2EBDD",
+                    "operations": operations,
+                }
+            )
+        allowed = context.get("allowed_actions", [])
+        if not allowed:
+            action = "rest"
+        else:
+            action = self._random.choice(allowed)["name"]
+        return json.dumps(
+            {
+                "action": action,
+                "reasoning": "A stub decision selected an available studio action.",
+                "params": {},
+                "expected_next": None,
+            }
+        )
+
+
+class HTTPChatLLM:
+    """Shared JSON-over-HTTP chat transport for local and compatible APIs."""
+
+    def __init__(
+        self,
+        model: str,
+        timeout_seconds: float,
+        max_output_tokens: int,
+    ):
+        self.model = model
+        self.timeout_seconds = timeout_seconds
+        self.max_output_tokens = max_output_tokens
+
+    @staticmethod
+    def _messages(context: dict[str, Any]) -> list[dict[str, str]]:
+        system_prompt = str(context.get("system_prompt", "You are the Studio artist."))
+        user_prompt = context.get("user_prompt")
+        if user_prompt is None:
+            user_prompt = json.dumps(context, ensure_ascii=False, default=str)
+        return [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": str(user_prompt)},
+        ]
+
+    def _post(self, url: str, payload: dict[str, Any], headers: dict[str, str]) -> str:
+        request = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", **headers},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+                body = json.loads(response.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
+            raise RuntimeError(f"LLM request failed: {error}") from error
+        return self._extract_content(body)
+
+    @staticmethod
+    def _extract_content(body: dict[str, Any]) -> str:
+        if "message" in body:
+            try:
+                content = body["message"]["content"]
+            except (KeyError, TypeError) as error:
+                raise ValueError("Ollama response is missing message.content") from error
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("LLM response content must be a non-empty string")
+            return content
+        try:
+            content = body["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as error:
+            raise ValueError("LLM response is missing choices[0].message.content") from error
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("LLM response content must be a non-empty string")
+        return content
+
+
+class OllamaLLM(HTTPChatLLM):
+    """Chat backend for a local Ollama server."""
+
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        timeout_seconds: float,
+        max_output_tokens: int = 512,
+    ):
+        super().__init__(model, timeout_seconds, max_output_tokens)
+        self.base_url = base_url.rstrip("/")
+
+    def generate(self, context: dict[str, Any]) -> str:
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": self._messages(context),
+            "stream": False,
+            "keep_alive": 0,
+            "options": {"num_predict": self.max_output_tokens},
+        }
+        if context.get("response_format") == "json":
+            payload["format"] = "json"
+        return self._post(
+            f"{self.base_url}/api/chat",
+            payload,
+            {},
+        )
+
+
+class OpenAICompatibleLLM(HTTPChatLLM):
+    """Chat backend for OpenAI-compatible hosted or local endpoints."""
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        model: str,
+        timeout_seconds: float,
+        max_output_tokens: int = 512,
+    ):
+        super().__init__(model, timeout_seconds, max_output_tokens)
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+
+    def generate(self, context: dict[str, Any]) -> str:
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": self._messages(context),
+            "max_completion_tokens": self.max_output_tokens,
+        }
+        if context.get("response_format") == "json":
+            payload["response_format"] = {"type": "json_object"}
+        return self._post(
+            f"{self.base_url}/chat/completions",
+            payload,
+            {"Authorization": f"Bearer {self.api_key}"},
+        )
+
+
+def create_llm_backend(config: BackendConfig) -> LLMBackend:
+    """Construct an LLM backend using validated configuration and environment."""
+    if config.llm == "stub":
+        return StubLLM()
+    if config.llm == "ollama":
+        return OllamaLLM(
+            config.ollama_url,
+            config.llm_model,
+            config.request_timeout_seconds,
+            config.max_output_tokens,
+        )
+    base_url = os.environ.get(config.openai_base_url_env)
+    api_key = os.environ.get(config.openai_api_key_env)
+    if not base_url:
+        raise ValueError(f"Missing environment variable {config.openai_base_url_env}")
+    if not api_key:
+        raise ValueError(f"Missing environment variable {config.openai_api_key_env}")
+    return OpenAICompatibleLLM(
+        base_url,
+        api_key,
+        config.llm_model,
+        config.request_timeout_seconds,
+        config.max_output_tokens,
+    )

@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "studio-autonomous-artist"
+version = "0.1.0"
+description = "A local, phased autonomous AI artist studio."
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.6,<3",
+    "Pillow>=10,<12",
+    "PyYAML>=6.0,<7",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0,<9"]
+phase1 = [
+    "chromadb>=0.5,<2",
+    "sentence-transformers>=3.0,<6",
+]
+phase2 = ["open-clip-torch>=2.24,<3"]
+
+[tool.setuptools.packages.find]
+include = ["studio*"]
+
+[tool.setuptools.package-data]
+studio = ["living_artists.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

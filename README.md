@@ -1,0 +1,275 @@
+# Studio
+
+Studio is a local Python project for an autonomous artist that makes one
+decision per tick. Phases 0-3 provide a runnable foundation, local memory,
+configurable model backends, open-access inspiration and study, sourced
+research, and a lightweight local drawing backend.
+
+## Requirements
+
+- Python 3.11 or newer
+- Windows, macOS, or Linux
+
+## Setup
+
+From this directory:
+
+```powershell
+python -m venv .venv
+```
+
+Activate the environment using the command appropriate for your shell, then:
+
+```powershell
+python -m pip install -e ".[dev]"
+python -m studio init
+python -m studio doctor
+```
+
+The LLM and semantic-memory backends default to `stub`. The checked-in config
+uses the local Ollama vision backend and Pillow for drawing; Ollama and its
+configured vision model must be running for image-study actions. To use the
+vision stub until Ollama is installed, set `backends.vision: stub` in
+`config.yaml`. Hosted LLM environment variables are listed in `.env.example`;
+no secrets are required for local or stub-backed drawing.
+
+## Phase 0 commands
+
+```powershell
+python -m studio init
+python -m studio doctor
+python -m studio tick --once
+python -m studio tick --once --force-action reflect
+python -m studio tick --once --dry-run
+python -m studio run
+python -m studio status
+python -m studio events --last 20
+```
+
+`run` continues at a random interval between `scheduler.tick_min_minutes` and
+`scheduler.tick_max_minutes`. Create a file named `STOP` in the project root
+to stop before the next tick. To shut down one already-waiting loop immediately,
+remove neither the database nor any existing files; add `STOP` and allow its
+current wait to finish. Periodic memory consolidation runs every
+`scheduler.consolidation_interval` ticks.
+
+The SQLite database and JSON-lines logs are created under `data/`. Daily caps
+and energy-based action filtering are configured in `config.yaml`. The default
+LLM and semantic-memory backends remain stubs. The configured vision backend
+uses local Ollama; set it to `stub` if Ollama is unavailable.
+
+## Phase 1: diary and semantic memory
+
+```powershell
+python -m studio tick --once --force-action reflect
+python -m studio diary --last 5
+python -m studio memory --query "muted blue palette" --k 5
+python -m studio consolidate
+```
+
+The `stub` memory backend provides persistent, dependency-free lexical search
+for tests and offline runs. To use local Chroma with CPU Sentence Transformers,
+install the optional dependencies:
+
+```powershell
+python -m pip install -e ".[phase1]"
+```
+
+Then set `memory.backend: chroma` in `config.yaml`. Its embedding model is
+loaded on first use and persisted data stays under `data/chroma/`.
+
+### Optional free Groq LLM
+
+The default [config.yaml](./config.yaml) stays on `stub`, so tests and runs
+remain free of API dependencies. To try the Groq hosted free tier, use the
+separate [config.groq.yaml](./config.groq.yaml) profile. Groq receives the
+selected decision context (recent event summaries, retrieved memories, state,
+and artistic statement); the SQLite database and durable memory stay local.
+The profile selects `openai/gpt-oss-120b` and limits generated output to 384
+tokens per request; the provider also applies model-specific rate and daily
+token limits. Check Groq's current [model and rate-limit docs](https://console.groq.com/docs/rate-limits),
+[JSON output docs](https://console.groq.com/docs/structured-outputs), and
+[data-handling policy](https://console.groq.com/docs/your-data), since free-tier
+quotas and terms can change.
+
+1. Create an API key in your Groq account. Do not paste it into chat or commit
+   it to a file.
+2. In PowerShell, set the endpoint and enter the key when prompted:
+
+   ```powershell
+   $env:GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+   $env:GROQ_API_KEY = Read-Host "Groq API key"
+   ```
+
+3. Check configuration and make a no-action API smoke test:
+
+   ```powershell
+   python -m studio --config config.groq.yaml doctor
+   python -m studio --config config.groq.yaml tick --once --dry-run
+   ```
+
+The variables apply only to the current PowerShell session. `doctor` checks
+that they are configured; `tick --dry-run` makes the first LLM request but does
+not execute the chosen studio action. The `.env.example` file documents names
+but is not automatically loaded by the application.
+
+For a local Ollama LLM set `backends.llm` to `ollama` in `config.yaml`. The
+default local model name is the smaller `qwen3:1.7b`; it must first be pulled
+with Ollama. A larger model may be slower or exceed available memory. For a
+different OpenAI-compatible endpoint, use `backends.llm: openai_compatible`
+and set its base-URL/key environment-variable names in the config. Never put
+API keys in the config.
+
+## Phase 1 manual checklist
+
+1. Run `python -m studio init` and `python -m studio doctor`.
+2. Run a forced reflection, then inspect `python -m studio diary --last 5`.
+3. Search memory for a phrase from the new reflection with
+   `python -m studio memory --query "quiet forms" --k 5`.
+4. Run `python -m studio consolidate` after at least one event and inspect the
+   resulting diary entries and memories.
+5. Run `pytest` to verify the Phase 0 and Phase 1 acceptance tests.
+
+## Phase 2: inspiration, study, and research
+
+The Metropolitan Museum of Art client uses its public collection API and saves
+only records with `isPublicDomain: true`; its public-domain image data is CC0.
+The Art Institute of Chicago client filters `is_public_domain: true` and
+builds the image URL from the API's IIIF configuration. Wikipedia research uses
+the REST search and page-summary endpoints. Source text is treated as untrusted
+quoted data, instruction-like lines are stripped before summarization, and
+source URL/license attribution is saved locally.
+
+Official API references: [Met collection API](https://metmuseum.github.io/),
+[Art Institute API](https://api.artic.edu/docs/),
+[MediaWiki REST reference](https://www.mediawiki.org/wiki/API:REST_API/Reference),
+and [MediaWiki API etiquette](https://www.mediawiki.org/wiki/API:Etiquette).
+
+### Try the Phase 2 workflows
+
+1. To use your own image, copy a supported `.jpg`, `.png`, or `.webp` image
+   into `data/inspiration/`. `python -m studio init` creates this folder.
+2. Save and study that image without contacting an art API:
+
+   ```powershell
+   python -m studio tick --once --force-action seek_inspiration --params '{"provider":"local","count":1}'
+   python -m studio tick --once --force-action study_artwork
+   python -m studio sources --last 10
+   ```
+
+3. Use a public-domain API or Wikipedia:
+
+   ```powershell
+   python -m studio tick --once --force-action seek_inspiration --params '{"provider":"met","query":"landscape","count":1}'
+   python -m studio tick --once --force-action seek_inspiration --params '{"provider":"artic","query":"flowers","count":1}'
+   python -m studio tick --once --force-action research --params '{"query":"color theory"}'
+   ```
+
+Each seek is capped at three images and image downloads have a configured size
+limit (`sources.max_image_mb`). API requests use timeouts and bounded retries.
+The disk guard applies before a source image is written. Local inspiration is
+user-provided and its license is marked unverified; use only images you have
+permission to study.
+
+### Vision and image embeddings
+
+The vision stub records basic pixel/dimension observations and requires no
+model. The checked-in config uses the local Ollama vision model `moondream`;
+ensure Ollama is running and the model has been pulled. To select a different
+local model, set `backends.vision_model`. For an OpenAI-compatible vision
+endpoint, set `backends.vision` to `openai_compatible`, select a vision model,
+and set `VISION_API_BASE_URL` and `VISION_API_KEY` in the environment. The
+image itself is sent to that provider when the remote vision backend is used;
+the stub and Ollama keep it local.
+
+For Gemini 3.8 Flash, set `backends.vision` to `openai_compatible`,
+`backends.vision_model` to `gemini-3.8-flash`, and
+`backends.vision_reasoning_effort` to `low`. Set
+`VISION_API_BASE_URL` to
+`https://generativelanguage.googleapis.com/v1beta/openai`. Vision requests
+have a separate 180-second timeout and 256-token output cap; omit the reasoning
+setting if the selected OpenAI-compatible provider does not support it.
+
+By default, study records a normalized, lightweight RGB-grid vector in SQLite.
+For CPU OpenCLIP embeddings, install:
+
+```powershell
+python -m pip install -e ".[phase2]"
+```
+
+Set `image_embeddings.backend: open_clip` in `config.yaml`. The first use may
+download the configured model weights; OpenCLIP runs on CPU and releases the
+model after each image. The stub vector is for offline testing, not semantic
+image similarity.
+
+### Phase 2 manual checklist
+
+1. Run `python -m studio init` and `python -m studio doctor`.
+2. Put one image in `data/inspiration/` and use the local seek/study commands
+   above; confirm notes and an embedding were stored using `events` and `memory`.
+3. Run a Met or Art Institute seek and inspect saved provenance with
+   `python -m studio sources --last 10`.
+4. Run a Wikipedia research action, then inspect its citation in `sources` and
+   the summary in `events`/`memory`.
+5. Run `pytest` to verify the Phase 0-2 tests. All network-dependent behavior
+   is mocked by these tests.
+
+## Phase 3: local sketch creation
+
+The Pillow canvas backend converts a validated drawing plan into a 512×512 PNG.
+It is a free procedural sketcher, not a diffusion image model; it does not
+download model weights or require a GPU. When the LLM is a real backend, it
+composes drawing instructions from your direction, the latest artistic
+statement, relevant memories, and recent study notes. The default stub LLM
+returns a fixed example plan for offline tests.
+
+Create a sketch and then make a child version:
+
+```powershell
+python -m studio tick --once --force-action experiment --params '{"prompt":"A quiet teal valley under a pale sun."}'
+python -m studio tick --once --force-action develop --params '{"prompt":"Add a finer foreground line."}'
+python -m studio status
+python -m studio events --last 5
+```
+
+PNG files are saved under `data/artworks/` and can be opened in Paint, Krita, or
+another image editor. Studio does not automate mouse movement or require a paint
+window to be open. Each development saves a new file and database row with its
+parent ID; it never overwrites the source artwork. Prompt plans accept only a
+small set of bounded drawing primitives, color values, and normalized points;
+arbitrary scripts are rejected. Living artist names are checked against
+`studio/living_artists.txt`; prompts containing a listed name are rejected, and
+matching names in retrieved references are redacted before the model call.
+The list is a small editable safeguard, not a complete directory of living
+artists; extend it for artists you need to exclude.
+
+Set `backends.image_size` between 64 and 1024 to change the square output size.
+`backends.image: stub` writes a plain placeholder PNG for backend tests. The
+Diffusers and ComfyUI options remain unimplemented; `python -m studio doctor`
+reports that clearly if either is selected. This bounded Pillow renderer uses
+primitive geometry instead of a diffusion model, so a diffusion safety checker
+does not apply.
+
+To have the LLM compose new instructions locally, configure
+`backends.llm: ollama`, set the desired text model in `backends.llm_model`, and
+run Ollama. Otherwise the stub LLM keeps the workflow offline and deterministic.
+
+### Phase 3 manual checklist
+
+1. Run `python -m studio doctor`; start Ollama or set `backends.vision: stub`
+   if the configured vision check is unavailable.
+2. Force an experiment and confirm a 512×512 PNG appears in `data/artworks/`
+   and `python -m studio status` reports an artwork.
+3. Force `develop`; inspect `python -m studio events --last 5` and confirm the
+   new record has the sketch's ID as its parent and a different PNG path.
+4. Try an experiment prompt containing a name in
+   `studio/living_artists.txt`; it should fail before an LLM call or file write.
+5. Run `pytest` to verify the Phase 0-3 tests. These tests use stub backends
+   and do not call Ollama or hosted APIs.
+
+## Development
+
+```powershell
+python -m pip install -e ".[dev]"
+pytest
+```

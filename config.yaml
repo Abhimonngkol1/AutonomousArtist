@@ -1,0 +1,55 @@
+backends:
+  llm: stub
+  vision: ollama
+  image: pillow
+  llm_model: qwen3:1.7b
+  ollama_url: http://localhost:11434
+  openai_base_url_env: OPENAI_BASE_URL
+  openai_api_key_env: OPENAI_API_KEY
+  request_timeout_seconds: 60
+  max_output_tokens: 512
+  image_size: 512
+  vision_model: moondream
+  vision_timeout_seconds: 180
+  vision_max_output_tokens: 256
+  vision_reasoning_effort: low
+  vision_ollama_url: http://localhost:11434
+  vision_base_url_env: VISION_API_BASE_URL
+  vision_api_key_env: VISION_API_KEY
+
+memory:
+  backend: stub
+  embedding_model: sentence-transformers/all-MiniLM-L6-v2
+  top_k: 5
+
+sources:
+  local_inspiration_dir: data/inspiration
+  max_items_per_seek: 3
+  request_timeout_seconds: 20
+  max_image_mb: 15
+  wikipedia_user_agent: "StudioAutonomousArtist/0.1 (local art research; https://www.mediawiki.org/wiki/API:Etiquette)"
+  wikipedia_language: en
+
+image_embeddings:
+  backend: stub
+  model: ViT-B-32
+  pretrained: laion2b_s34b_b79k
+
+scheduler:
+  tick_min_minutes: 10
+  tick_max_minutes: 30
+  consolidation_interval: 20
+  low_energy_threshold: 20
+
+safety:
+  require_human_approval: false
+  max_disk_gb: 10
+  daily_caps:
+    experiment: 20
+    llm_calls: 300
+    research: 30
+    seek_inspiration: 20
+    study_artwork: 20
+
+state:
+  starting_energy: 100
