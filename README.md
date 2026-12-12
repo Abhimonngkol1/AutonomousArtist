@@ -246,7 +246,7 @@ and [MediaWiki API etiquette](https://www.mediawiki.org/wiki/API:Etiquette).
    ```powershell
    python -m studio tick --once --force-action seek_inspiration --params '{"provider":"met","query":"landscape","count":1}'
    python -m studio tick --once --force-action seek_inspiration --params '{"provider":"cma","query":"flowers","count":2}'
-   python -m studio tick --once --force-action research --params '{"query":"color theory"}'
+   python -m studio tick --once --force-action research --params '{"query":"chiaroscuro"}'
    ```
 
 Each seek is capped at three images and image downloads have a configured size
@@ -416,11 +416,11 @@ with stubs a second sketch scores novelty ≈ 0 and is sent back for revision.
 
 ### Behaviour rules
 
-The artist chooses its own actions, but three rules (the `behaviour` section of
-`config.yaml`) keep it from getting stuck. A rule does not block an action; it
-only stops the artist from choosing it on its own, and the control panel shows
-the reason. You can still run any allowed action by hand. Set a value to `0` to
-turn that rule off.
+The artist chooses its own actions, but the rules in the `behaviour` section of
+`config.yaml` keep it from getting stuck in a loop. A rule does not block an
+action; it only stops the artist from choosing it on its own, and the control
+panel shows the reason. You can still run any allowed action by hand. Set a
+value to `0` to turn that rule off.
 
 - `max_repeats` (3): after the same action three times in a row, the artist must
   do something else. `rest` is exempt.
@@ -428,6 +428,36 @@ turn that rule off.
   before it experiments or develops more.
 - `max_unstudied_sources` (3): with three saved inspirations not yet studied, it
   studies before it seeks more.
+- `reflect_min_new_events` (3): it reflects only after three other things have
+  happened since its last reflection (resting does not count).
+
+**Boredom.** Repetition has a cost, not just a limit. Every time the artist does
+something, its boredom with that action rises, and the boredom fades over the
+following ticks (`boredom_decay` 0.85 per tick, over `boredom_window` 10 ticks;
+0 to 1, where 1 means it did nothing else). Boredom:
+
+- costs energy: a bored action costs up to `boredom_energy_penalty` (10) extra,
+  while an action not done lately gives `fresh_action_bonus` (2) energy back;
+- sets the mood, e.g. `restless (bored of research)`, or `tired` when energy is low;
+- is shown to the artist when it chooses, so it can see what it is tired of;
+- at `boredom_limit` (0.45) stops the artist choosing that action itself.
+
+With the defaults, doing something twice in a row is fine (0.35) but costs energy;
+three times in a row (0.48) or every other tick (0.46) reaches the limit; every
+third tick (0.27) is allowed. Resting is exempt. The Studio tab shows each
+action's boredom. Set `boredom_decay: 0` to turn boredom off.
+
+**Research and reflection build on what came before.** Research sees which pages
+it has already read and skips them. Wikipedia's search is loose (for "Artistic
+collaboration" the top hit is a fashion model), so the artist picks the result
+that is actually about its topic from the one-line descriptions, or none; the
+pick must also share a word with the topic. Each research saves a takeaway and
+queues a next topic, which the following research follows up when no topic is
+given. Reflection is given what changed since the last reflection (events,
+research takeaways, study lessons, critiques) rather than its own earlier
+statements, records what it learned and what it will try next, is discarded if
+it repeats the previous reflection, and only replaces the artistic statement when
+the new one is different. Near-identical memories are not stored twice.
 
 ### Phase 4 manual checklist
 
