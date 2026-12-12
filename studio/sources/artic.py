@@ -1,25 +1,13 @@
 """Art Institute of Chicago Open Access API client."""
 
-from dataclasses import dataclass
 from urllib.parse import urlencode, urlsplit
 
+from .models import ArtworkSource
 from .http import PublicAPIClient, SourceRequestError
 
 ARTIC_API = "https://api.artic.edu/api/v1"
 ARTIC_LICENSE = "Public Domain (CC0)"
 
-
-@dataclass(frozen=True)
-class ArtworkSource:
-    """Artwork metadata and its image retrieval URL."""
-
-    provider: str
-    source_id: str
-    title: str
-    artist: str | None
-    page_url: str
-    image_url: str
-    license: str
 
 
 class ArticClient:
@@ -39,7 +27,16 @@ class ArticClient:
                 "fields": "id,title,artist_title,image_id,is_public_domain",
             }
         )
-        result = self.http.get_json(f"{ARTIC_API}/artworks/search?{params}")
+        try:
+            result = self.http.get_json(f"{ARTIC_API}/artworks/search?{params}")
+        except SourceRequestError as error:
+            if error.status_code == 403:
+                raise SourceRequestError(
+                    "The Art Institute of Chicago currently blocks automated access with a "
+                    "browser check. Use provider 'met' or 'cma' instead.",
+                    status_code=403,
+                ) from error
+            raise
         artworks = result.get("data") or []
         found: list[ArtworkSource] = []
         iiif_url: str | None = None

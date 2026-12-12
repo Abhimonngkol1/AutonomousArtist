@@ -110,6 +110,20 @@ class ReviewConfig(BaseModel):
     max_revisions: int = Field(default=3, ge=0, le=10)
 
 
+class BehaviourConfig(BaseModel):
+    """Habits that keep a small model from fixating; 0 turns a rule off.
+
+    These only limit what the artist chooses for itself; you can still run any
+    action by hand.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_repeats: int = Field(default=3, ge=0, le=20)
+    max_unreviewed_drafts: int = Field(default=3, ge=0, le=50)
+    max_unstudied_sources: int = Field(default=3, ge=0, le=50)
+
+
 class StateConfig(BaseModel):
     """Initial state values."""
 
@@ -130,6 +144,7 @@ class StudioConfig(BaseModel):
     scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
     review: ReviewConfig = Field(default_factory=ReviewConfig)
+    behaviour: BehaviourConfig = Field(default_factory=BehaviourConfig)
     state: StateConfig = Field(default_factory=StateConfig)
 
 

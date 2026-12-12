@@ -239,7 +239,7 @@ function paramInput(action, name, description) {
   const id = `p-${action}-${name}`;
   let input;
   if (name === "provider") {
-    input = el("select", { id }, ["", "met", "artic", "local"].map((v) => el("option", { value: v, text: v || "(default)" })));
+    input = el("select", { id }, ["", "met", "cma", "local", "artic"].map((v) => el("option", { value: v, text: v || "(default)" })));
   } else if (name.endsWith("_id") || name === "count") {
     input = el("input", { id, type: "number", min: 1, placeholder: "default" });
   } else {
@@ -271,9 +271,12 @@ async function loadActions() {
   $("actionsGrid").replaceChildren(...actions.map((action) => {
     const card = el("div", { class: `action ${action.allowed ? "" : "blocked"}` },
       el("div", { class: "row-between" }, el("span", { class: "name", text: action.name }),
-        pill(action.allowed ? "available" : "blocked", action.allowed ? "ok" : "")),
+        !action.allowed ? pill("blocked", "")
+          : action.nudge ? pill("artist avoids", "warn") : pill("available", "ok")),
       el("div", { class: "muted", text: action.description }),
       !action.allowed && el("div", { class: "why muted", text: `Why not: ${action.reason}` }),
+      action.allowed && action.nudge && el("div", { class: "why muted",
+        text: `The artist won't pick this right now: ${action.nudge}. You can still run it.` }),
       Object.entries(action.params).map(([name, description]) => paramInput(action.name, name, description)),
     );
     const run = el("button", { class: "primary", "data-run": "1", disabled: !action.allowed,
@@ -399,19 +402,42 @@ $("memoryForm").addEventListener("submit", (event) => {
 });
 
 // ---------- sources ----------
+const STUDY_ORDER = ["technique", "storytelling", "emotion", "style", "lessons", "idea_to_try"];
+
+function noteValue(value) {
+  if (Array.isArray(value)) return el("ul", {}, value.map((item) => el("li", { text: String(item) })));
+  if (value && typeof value === "object") return pre(value);
+  return String(value);
+}
+
+function studyNotes(notes) {
+  const keys = [...STUDY_ORDER.filter((k) => k in notes),
+    ...Object.keys(notes).filter((k) => !STUDY_ORDER.includes(k) && k !== "observations")];
+  const rows = keys.map((k) => el("div", { class: "small" },
+    el("strong", { text: `${k.replaceAll("_", " ")}: ` }), noteValue(notes[k])));
+  if (notes.observations) {
+    rows.push(el("details", {}, el("summary", { class: "small", text: "What it saw (vision model)" }),
+      Object.entries(notes.observations).map(([k, v]) => el("div", { class: "small" },
+        el("strong", { text: `${k.replaceAll("_", " ")}: ` }), String(v)))));
+  }
+  return rows;
+}
 async function loadSources() {
   const sources = await api.get("/api/sources?limit=200");
   $("sourcesList").replaceChildren(...(sources.length ? sources.map((source) => {
     const card = el("div", { class: "art" },
       source.image_url && el("img", { class: "main", src: source.image_url, alt: source.title, loading: "lazy", onclick: () => showImage(source.image_url) }));
+    const meta = source.metadata || {};
     card.append(el("div", { class: "body" },
       el("div", { class: "title", text: source.title }),
       el("div", { class: "row" }, pill(source.provider, ""), source.notes ? pill("studied", "ok") : source.image_url && pill("not studied yet", "warn")),
       source.artist && el("div", { class: "muted small", text: source.artist }),
+      (meta.date || meta.medium) && el("div", { class: "muted small", text: [meta.date, meta.medium].filter(Boolean).join(" · ") }),
+      meta.why_chosen && el("div", { class: "small" }, el("strong", { text: "Why the artist chose it: " }), meta.why_chosen),
       el("div", { class: "small", text: `Licence: ${source.license || "unknown"}` }),
       source.url && /^https?:\/\//.test(source.url) && el("a", { href: source.url, target: "_blank", rel: "noopener noreferrer", text: "Original source ↗" }),
-      source.notes && el("details", {}, el("summary", { text: "Study notes" }),
-        Object.entries(source.notes).map(([k, v]) => el("div", { class: "small" }, el("strong", { text: `${k.replaceAll("_", " ")}: ` }), v))),
+      source.notes && el("details", { open: true }, el("summary", { text: "What the artist learned" }),
+        studyNotes(source.notes)),
     ));
     return card;
   }) : [el("p", { class: "muted", text: "No sources yet. Run Seek inspiration or Research." })]));

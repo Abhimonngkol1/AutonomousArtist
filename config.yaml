@@ -55,6 +55,13 @@ safety:
     seek_inspiration: 20
     study_artwork: 20
 
+behaviour:
+  # Rules that keep the artist from getting stuck; 0 turns a rule off. They only
+  # limit what the artist picks for itself; you can still run anything by hand.
+  max_repeats: 3              # an action picked this many times in a row is skipped next
+  max_unreviewed_drafts: 3    # this many uncritiqued drafts blocks experiment/develop
+  max_unstudied_sources: 3    # this many unstudied images blocks seek_inspiration
+
 review:
   # A work can be revised this many times along its lineage before
   # decide must publish, archive, or discard it.

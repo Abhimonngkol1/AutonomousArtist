@@ -41,7 +41,8 @@ def _artwork_id(description: str) -> Any:
 
 class CreationParams(ActionParams):
     prompt: str | None = _text(
-        "optional visual direction for the work, e.g. 'warm dusk over still water'",
+        "optional: your own idea for this work in your own words (subject, mood, colours); "
+        "draw on your studies and memories rather than repeating earlier titles",
         1000,
         "prompt", "direction", "description", "idea",
     )
@@ -57,7 +58,8 @@ class ArtworkParams(ActionParams):
 
 class ResearchParams(ActionParams):
     query: str | None = _text(
-        "technique, movement, or concept to look up on Wikipedia, e.g. 'chiaroscuro'",
+        "a technique, movement, or concept you want to understand, in your own words; "
+        "pick something new rather than a topic you already researched",
         200,
         "query", "topic", "technique", "concept", "subject", "movement",
     )
@@ -65,13 +67,14 @@ class ResearchParams(ActionParams):
 
 class SeekParams(ActionParams):
     query: str | None = _text(
-        "subject to search open-access museum collections for, e.g. 'river landscape'",
+        "what kind of artwork you want to look at in the museum (subject, theme, or medium)",
         200,
         "query", "topic", "subject", "theme",
     )
-    provider: Literal["met", "artic", "local"] | None = Field(
+    provider: Literal["met", "cma", "artic", "local"] | None = Field(
         default=None,
-        description="met, artic, or local; default met",
+        description="met (Metropolitan Museum) or cma (Cleveland Museum of Art); "
+        "default picks one; local uses your own folder",
     )
     count: int | None = Field(default=None, ge=1, le=3, description="1-3 images; default 1")
 

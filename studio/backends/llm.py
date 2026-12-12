@@ -81,14 +81,39 @@ class StubLLM:
                 },
             ]
             if stage != "sketch":
-                operations.append(
-                    {
-                        "kind": "line",
-                        "points": [[120, 900], [400, 860], [700, 930], [940, 850]],
-                        "fill": "#E8D8B9",
-                        "width": 4,
-                    }
+                # A revision adds visible detail: a foreground line, a reflection,
+                # and a distant hill.
+                operations.extend(
+                    [
+                        {
+                            "kind": "line",
+                            "points": [[120, 900], [400, 860], [700, 930], [940, 850]],
+                            "fill": "#E8D8B9",
+                            "width": 4,
+                        },
+                        {
+                            "kind": "ellipse",
+                            "points": [[690, 700], [810, 740]],
+                            "fill": "#E9B27A",
+                        },
+                        {
+                            "kind": "polygon",
+                            "points": [[0, 560], [180, 470], [380, 560]],
+                            "fill": "#7C9A8E",
+                        },
+                    ]
                 )
+                # Each revision also adds a few new marks, like a real model would.
+                for _ in range(3):
+                    x = self._random.randint(40, 900)
+                    y = self._random.randint(380, 900)
+                    operations.append(
+                        {
+                            "kind": "ellipse",
+                            "points": [[x, y], [x + self._random.randint(20, 80), y + 20]],
+                            "fill": "#%06X" % self._random.randint(0, 0xFFFFFF),
+                        }
+                    )
             return json.dumps(
                 {
                     "title": (
@@ -104,6 +129,31 @@ class StubLLM:
                     ),
                     "background": "#F2EBDD",
                     "operations": operations,
+                }
+            )
+        if task == "inspiration_pick":
+            return json.dumps(
+                {
+                    "choices": [
+                        {
+                            "index": 0,
+                            "why": "Its quiet composition and restrained palette match my interests.",
+                        }
+                    ]
+                }
+            )
+        if task == "study":
+            return json.dumps(
+                {
+                    "technique": "Layered tones build depth from a few broad shapes.",
+                    "storytelling": "A calm scene that invites the viewer to linger.",
+                    "emotion": "Stillness and gentle melancholy, carried by soft contrast.",
+                    "style": "Naturalistic landscape with simplified forms.",
+                    "lessons": [
+                        "Use overlapping shapes to suggest distance.",
+                        "Keep one warm accent against cool surroundings.",
+                    ],
+                    "idea_to_try": "A cool landscape with a single warm light source.",
                 }
             )
         if task == "critique":

@@ -333,6 +333,15 @@ def test_study_action_saves_vision_notes_embedding_and_memory(studio_root: Path)
     assert db.last_events(1)[0]["action"] == "study_artwork"
     assert study is not None
     assert set(study["notes"]) == {
+        "observations",
+        "technique",
+        "storytelling",
+        "emotion",
+        "style",
+        "lessons",
+        "idea_to_try",
+    }
+    assert set(study["notes"]["observations"]) == {
         "composition",
         "palette",
         "technique",
@@ -341,7 +350,7 @@ def test_study_action_saves_vision_notes_embedding_and_memory(studio_root: Path)
     }
     assert study["embedding_model"] == "rgb-grid-8x8"
     assert len(study["embedding"]) == 192
-    assert memory.search("composition palette", k=1)
+    assert memory.search("technique storytelling emotion", k=1)
     assert db.get_study(source_id) is not None
 
 
@@ -357,7 +366,7 @@ def test_study_action_precondition_requires_unstudied_saved_image(
     assert get_actions()["study_artwork"].preconditions(
         StudioState.load(db),
         db,
-    ) == (False, "no saved source images are waiting to be studied")
+    ) == (False, "no saved inspiration images are waiting to be studied")
 
 
 def test_wikipedia_search_fetches_page_summary_and_url() -> None:

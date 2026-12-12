@@ -6,7 +6,27 @@ from typing import Any
 from ..actions.base import ActionResult, StubAction
 from .params import DevelopParams
 from ..state import StudioState
-from .artwork_generation import compose_artwork_plan, save_artwork
+from .artwork_generation import compose_artwork_plan, plan_changes, save_artwork
+
+MIN_DEVELOP_CHANGES = 3
+DEVELOP_ATTEMPTS = 3
+
+
+def parent_feedback(parent: dict[str, Any]) -> dict[str, Any] | None:
+    """Summarize the parent's critique and decision for the revision prompt."""
+    critique = parent.get("critique") or {}
+    decision = parent.get("decision") or {}
+    if not critique and not decision:
+        return None
+    scores = critique.get("scores") or {}
+    weakest = sorted(scores, key=scores.get)[:2] if scores else []
+    return {
+        "critique_summary": critique.get("summary"),
+        "suggestions": critique.get("suggestions"),
+        "weakest_areas": weakest,
+        "scores": scores,
+        "why_it_was_sent_back": decision.get("reasoning"),
+    }
 
 
 class DevelopAction(StubAction):
@@ -59,12 +79,26 @@ class DevelopAction(StubAction):
         if not isinstance(parent_plan, dict):
             raise ValueError("Parent artwork has no valid drawing plan.")
         direction = params.get("prompt", "")
+        feedback = parent_feedback(parent)
+
+        def must_differ(plan) -> None:
+            changes = plan_changes(parent_plan, plan)
+            if changes < MIN_DEVELOP_CHANGES:
+                raise ValueError(
+                    f"the revision changes only {changes} operation(s) from the parent; "
+                    f"change or add at least {MIN_DEVELOP_CHANGES} so the improvement is visible"
+                )
+
         plan = compose_artwork_plan(
             direction,
             "developed",
             ctx,
             parent_plan=parent_plan,
+            parent_feedback=feedback,
+            extra_check=must_differ,
+            attempts=DEVELOP_ATTEMPTS,
         )
+        changes = plan_changes(parent_plan, plan)
         artwork_id, image_path = save_artwork(
             plan,
             direction.strip() or f"Refinement of artwork {parent['id']}",
@@ -82,12 +116,15 @@ class DevelopAction(StubAction):
             status="ok",
             summary=(
                 f"Created refined artwork {artwork_id} from {parent['id']}: "
-                f"{plan.title}. Saved {relative_path}."
+                f"{plan.title} ({changes} changes"
+                f"{', addressing the critique' if feedback else ''}). Saved {relative_path}."
             ),
             data={
                 "artwork_id": artwork_id,
                 "parent_id": int(parent["id"]),
                 "parent_archived_as_revised": superseded,
+                "changes_from_parent": changes,
+                "addressed_feedback": feedback,
                 "stage": "developed",
                 "title": plan.title,
                 "artist_note": plan.artist_note,

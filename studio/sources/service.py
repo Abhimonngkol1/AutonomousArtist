@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import random
 import shutil
 from pathlib import Path
 from urllib.parse import urlparse
@@ -12,7 +13,9 @@ from ..config import SafetyConfig, SourcesConfig
 from ..db import Database
 from .artic import ARTIC_LICENSE, ArticClient
 from .http import PublicAPIClient, SourceRequestError
+from .cma import CMA_IMAGE_HOST, ClevelandClient
 from .met import MET_LICENSE, MetClient
+from .models import ArtworkSource
 
 ALLOWED_IMAGE_FORMATS = {
     "JPEG": ".jpg",
@@ -22,7 +25,9 @@ ALLOWED_IMAGE_FORMATS = {
 ALLOWED_IMAGE_HOSTS = {
     "met": {"images.metmuseum.org"},
     "artic": {"www.artic.edu"},
+    "cma": {CMA_IMAGE_HOST},
 }
+GALLERY_PROVIDERS = ("met", "cma", "artic")
 LOCAL_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
 
@@ -44,8 +49,10 @@ class InspirationService:
             user_agent="StudioAutonomousArtist/0.1 (open-access artwork study)",
             timeout_seconds=config.request_timeout_seconds,
         )
-        self.met = MetClient(self.http)
+        rng = random.Random()
+        self.met = MetClient(self.http, rng=rng)
         self.artic = ArticClient(self.http)
+        self.cma = ClevelandClient(self.http, rng=rng)
         self.max_image_bytes = int(config.max_image_mb * 1024 * 1024)
         self.source_dir = self.project_root / "data" / "sources"
 
@@ -75,6 +82,7 @@ class InspirationService:
         image_url: str,
         license_name: str,
         image_bytes: bytes,
+        metadata: dict[str, object] | None = None,
     ) -> dict[str, object]:
         if self.db.find_source_id(provider, source_id) is not None:
             raise SourceRequestError(f"{provider} artwork {source_id} is already saved.")
@@ -106,6 +114,7 @@ class InspirationService:
                 url=page_url,
                 license_name=license_name,
                 local_path=str(destination.relative_to(self.project_root)),
+                metadata=metadata,
             )
         except Exception:
             temporary.unlink(missing_ok=True)
@@ -123,35 +132,62 @@ class InspirationService:
             "url": page_url,
             "license": license_name,
             "local_path": str(destination.relative_to(self.project_root)),
+            "metadata": metadata or {},
         }
 
+    def _client(self, provider: str):
+        clients = {"met": self.met, "cma": self.cma, "artic": self.artic}
+        if provider not in clients:
+            raise ValueError("provider must be one of: met, cma, artic, local")
+        return clients[provider]
+
+    def browse(self, provider: str, query: str, size: int) -> list[ArtworkSource]:
+        """Return up to ``size`` public-domain works the studio has not saved yet.
+
+        Only catalogue details are fetched here; images are downloaded later, for
+        the works the artist chooses.
+        """
+        if size < 1:
+            raise ValueError("size must be at least 1")
+        records = self._client(provider).search(query, limit=size * 2)
+        fresh = [
+            record
+            for record in records
+            if self.db.find_source_id(provider, record.source_id) is None
+        ]
+        return fresh[:size]
+
+    def save_artwork_image(
+        self,
+        record: ArtworkSource,
+        metadata: dict[str, object] | None = None,
+    ) -> dict[str, object]:
+        """Download one chosen work's image and record its provenance."""
+        image_bytes, final_url = self.http.get_bytes(
+            record.image_url,
+            self.max_image_bytes,
+            extra_headers={"Accept": "image/jpeg,image/png,image/webp"},
+        )
+        if urlparse(final_url).hostname not in ALLOWED_IMAGE_HOSTS[record.provider]:
+            raise SourceRequestError("Artwork image redirected outside the approved host.")
+        details = {"date": record.date, "medium": record.medium, **(metadata or {})}
+        return self._persist_image(
+            provider=record.provider,
+            source_id=record.source_id,
+            title=record.title,
+            artist=record.artist,
+            page_url=record.page_url,
+            image_url=record.image_url,
+            license_name=record.license,
+            image_bytes=image_bytes,
+            metadata={key: value for key, value in details.items() if value},
+        )
+
     def _save_provider_images(self, provider: str, query: str, count: int) -> list[dict[str, object]]:
-        client = self.met if provider == "met" else self.artic
-        records = client.search(query, limit=count)
-        saved: list[dict[str, object]] = []
-        for record in records:
-            if self.db.find_source_id(provider, record.source_id) is not None:
-                continue
-            image_bytes, final_url = self.http.get_bytes(
-                record.image_url,
-                self.max_image_bytes,
-                extra_headers={"Accept": "image/jpeg,image/png,image/webp"},
-            )
-            if urlparse(final_url).hostname not in ALLOWED_IMAGE_HOSTS[provider]:
-                raise SourceRequestError("Artwork image redirected outside the approved host.")
-            saved.append(
-                self._persist_image(
-                    provider=provider,
-                    source_id=record.source_id,
-                    title=record.title,
-                    artist=record.artist,
-                    page_url=record.page_url,
-                    image_url=record.image_url,
-                    license_name=record.license,
-                    image_bytes=image_bytes,
-                )
-            )
-        return saved
+        return [
+            self.save_artwork_image(record, {"query": query})
+            for record in self.browse(provider, query, count)
+        ]
 
     def _save_local_images(self, count: int) -> list[dict[str, object]]:
         configured_dir = Path(self.config.local_inspiration_dir)
@@ -245,6 +281,6 @@ class InspirationService:
         count = min(count, self.config.max_items_per_seek)
         if provider == "local":
             return self._save_local_images(count)
-        if provider in {"met", "artic"}:
+        if provider in GALLERY_PROVIDERS:
             return self._save_provider_images(provider, query, count)
-        raise ValueError("provider must be one of: met, artic, local")
+        raise ValueError("provider must be one of: met, cma, artic, local")

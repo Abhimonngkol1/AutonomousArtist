@@ -1,0 +1,331 @@
+"""Galleries, choosing inspiration, deeper study, real revisions, and behaviour nudges."""
+
+import json
+import random
+from pathlib import Path
+from typing import Any
+from unittest.mock import Mock
+
+import pytest
+from conftest import write_offline_config
+from PIL import Image
+
+from studio.actions.artwork_generation import plan_changes
+from studio.backends.imagegen import ArtworkPlan
+from studio.backends.llm import StubLLM
+from studio.config import load_config
+from studio.db import Database
+from studio.scheduler import Scheduler
+from studio.sources.artic import ArticClient
+from studio.sources.cma import ClevelandClient
+from studio.sources.http import PublicAPIClient, SourceRequestError
+from studio.sources.met import MET_OBJECT_API, MET_SEARCH_API, MetClient
+from studio.sources.models import ArtworkSource
+
+
+@pytest.fixture
+def studio_root(tmp_path: Path) -> Path:
+    write_offline_config(tmp_path / "config.yaml")
+    return tmp_path
+
+
+class ScriptedLLM:
+    """Stub LLM with per-task overrides; records every request."""
+
+    def __init__(self, overrides: dict[str, Any] | None = None):
+        self.stub = StubLLM(seed=2)
+        self.overrides = overrides or {}
+        self.requests: list[dict[str, Any]] = []
+
+    def generate(self, context: dict[str, Any]) -> str:
+        self.requests.append(context)
+        override = self.overrides.get(context.get("task", "decision"))
+        if override is None:
+            return self.stub.generate(context)
+        return override(context) if callable(override) else override
+
+
+def make_scheduler(root: Path, llm=None) -> Scheduler:
+    config, _ = load_config(root / "config.yaml")
+    scheduler = Scheduler(config, root, db=Database(root / "data" / "studio.db"), llm=llm)
+    scheduler.initialize()
+    return scheduler
+
+
+def last_event(scheduler: Scheduler) -> dict[str, Any]:
+    return scheduler.db.last_events(1)[0]
+
+
+# ---------- galleries ----------
+def test_met_searches_v1_1_and_fetches_objects_from_v1() -> None:
+    http = Mock(spec=PublicAPIClient)
+    http.get_json.side_effect = [
+        {"objectIDs": [7]},
+        {
+            "objectID": 7,
+            "isPublicDomain": True,
+            "title": "River Landscape",
+            "artistDisplayName": "Jan Porcellis",
+            "objectDate": "n.d.",
+            "medium": "Black chalk",
+            "primaryImageSmall": "https://images.metmuseum.org/x.jpg",
+        },
+    ]
+    works = MetClient(http).search("river", limit=1)
+    urls = [call.args[0] for call in http.get_json.call_args_list]
+    assert urls[0].startswith(f"{MET_SEARCH_API}/search?")
+    assert urls[1] == f"{MET_OBJECT_API}/objects/7"
+    assert (works[0].date, works[0].medium) == ("n.d.", "Black chalk")
+
+
+def test_met_shuffles_results_when_given_an_rng() -> None:
+    http = Mock(spec=PublicAPIClient)
+    ids = list(range(1, 30))
+    http.get_json.side_effect = [{"objectIDs": list(ids)}] + [
+        {"objectID": i, "isPublicDomain": False} for i in range(25)
+    ]
+    MetClient(http, rng=random.Random(4)).search("x", limit=1)
+    fetched = [int(c.args[0].rsplit("/", 1)[1]) for c in http.get_json.call_args_list[1:]]
+    assert fetched != ids[:25]
+
+
+def test_cleveland_keeps_only_cc0_works_on_its_image_host() -> None:
+    http = Mock(spec=PublicAPIClient)
+    good = {
+        "id": 1, "title": "Good", "share_license_status": "CC0",
+        "creators": [{"description": "Unknown painter"}], "creation_date": "1800s",
+        "technique": "oil", "url": "https://clevelandart.org/art/1",
+        "images": {"web": {"url": "https://openaccess-cdn.clevelandart.org/1/1_web.jpg"}},
+    }
+    copyrighted = {**good, "id": 2, "share_license_status": "Copyrighted"}
+    wrong_host = {**good, "id": 3, "images": {"web": {"url": "https://evil.example/x.jpg"}}}
+    http.get_json.return_value = {"data": [copyrighted, wrong_host, good]}
+    works = ClevelandClient(http).search("x", limit=3)
+    assert [w.source_id for w in works] == ["1"]
+    assert works[0].artist == "Unknown painter" and works[0].medium == "oil"
+
+
+def test_artic_browser_check_gives_a_clear_message() -> None:
+    http = Mock(spec=PublicAPIClient)
+    http.get_json.side_effect = SourceRequestError("HTTP 403", status_code=403)
+    with pytest.raises(SourceRequestError, match="blocks automated access"):
+        ArticClient(http).search("x", limit=1)
+
+
+# ---------- choosing inspiration ----------
+def candidates(n: int = 4) -> list[ArtworkSource]:
+    return [
+        ArtworkSource(
+            provider="met", source_id=str(i), title=f"Work {i}", artist=f"Painter {i}",
+            page_url=f"https://www.metmuseum.org/art/collection/search/{i}",
+            image_url=f"https://images.metmuseum.org/{i}.jpg", license="CC0",
+            date="1650", medium="oil on canvas",
+        )
+        for i in range(n)
+    ]
+
+
+class FakeGallery:
+    def __init__(self, records: list[ArtworkSource]):
+        self.records = records
+        self.saved: list[tuple[ArtworkSource, dict]] = []
+
+    def browse(self, provider: str, query: str, size: int) -> list[ArtworkSource]:
+        return self.records[:size]
+
+    def save_artwork_image(self, record: ArtworkSource, metadata: dict) -> dict:
+        self.saved.append((record, metadata))
+        return {
+            "id": len(self.saved), "title": record.title, "artist": record.artist,
+            "local_path": f"data/sources/{record.source_id}.jpg", "metadata": metadata,
+        }
+
+
+def test_artist_chooses_from_the_gallery_with_reasons(studio_root: Path) -> None:
+    pick = json.dumps({"choices": [{"index": 2, "why": "The dark sky feels dramatic."}]})
+    llm = ScriptedLLM({"inspiration_pick": pick})
+    scheduler = make_scheduler(studio_root, llm)
+    gallery = FakeGallery(candidates())
+    scheduler.inspiration_service = gallery
+
+    scheduler.run_tick(force_action="seek_inspiration", action_params={"query": "storm", "provider": "met"})
+
+    event = last_event(scheduler)
+    assert event["status"] == "ok", event["error"]
+    assert [record.title for record, _ in gallery.saved] == ["Work 2"]
+    assert gallery.saved[0][1]["why_chosen"] == "The dark sky feels dramatic."
+    request = next(r for r in llm.requests if r.get("task") == "inspiration_pick")
+    assert "Work 3" in request["user_prompt"] and "oil on canvas" in request["user_prompt"]
+    assert request["response_schema"]["$defs"]["InspirationChoice"]["properties"]["index"]["enum"] == [0, 1, 2, 3]
+    assert any("dramatic" in m["text"] for m in scheduler.db.all_memories())
+
+
+def test_unreadable_choice_falls_back_to_first_works(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root, ScriptedLLM({"inspiration_pick": "{nope"}))
+    gallery = FakeGallery(candidates())
+    scheduler.inspiration_service = gallery
+    scheduler.run_tick(force_action="seek_inspiration", action_params={"count": 2, "provider": "met"})
+    assert last_event(scheduler)["status"] == "ok"
+    assert [r.title for r, _ in gallery.saved] == ["Work 0", "Work 1"]
+
+
+def test_empty_gallery_is_skipped(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    scheduler.inspiration_service = FakeGallery([])
+    scheduler.run_tick(force_action="seek_inspiration", action_params={"provider": "cma"})
+    assert last_event(scheduler)["status"] == "skipped"
+
+
+# ---------- study ----------
+def test_study_looks_then_reflects_with_the_museum_label(studio_root: Path) -> None:
+    llm = ScriptedLLM()
+    scheduler = make_scheduler(studio_root, llm)
+    image = studio_root / "data" / "sources" / "met-1.png"
+    image.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (32, 24), "#335577").save(image)
+    source_id, _ = scheduler.db.add_source(
+        "met", "1", "Stormy Sea", "Painter", "https://www.metmuseum.org/x", "CC0",
+        "data/sources/met-1.png",
+        metadata={"date": "1650", "medium": "oil on canvas", "why_chosen": "the drama"},
+    )
+
+    scheduler.run_tick(force_action="study_artwork")
+
+    event = last_event(scheduler)
+    assert event["status"] == "ok", event["error"]
+    notes = scheduler.db.get_study(source_id)["notes"]
+    assert {"technique", "storytelling", "emotion", "style", "lessons", "idea_to_try"} <= set(notes)
+    assert "palette" in notes["observations"]
+    request = next(r for r in llm.requests if r.get("task") == "study")
+    assert "oil on canvas" in request["user_prompt"] and "the drama" in request["user_prompt"]
+    memory = " ".join(m["text"] for m in scheduler.db.all_memories())
+    assert "lessons" in memory and "Stormy Sea" in memory
+
+
+# ---------- develop ----------
+def plan_dict(**overrides) -> dict[str, Any]:
+    plan = {
+        "title": "Base", "artist_note": "n", "composition": "c", "background": "#FFFFFF",
+        "operations": [
+            {"kind": "line", "points": [[0, 0], [10, 10]], "fill": "#000000"},
+            {"kind": "ellipse", "points": [[5, 5], [20, 20]], "fill": "#FF0000"},
+        ],
+    }
+    plan.update(overrides)
+    return plan
+
+
+def test_plan_changes_counts_added_removed_and_background() -> None:
+    parent = plan_dict()
+    assert plan_changes(parent, ArtworkPlan.model_validate(plan_dict())) == 0
+    more = plan_dict(operations=parent["operations"] + [
+        {"kind": "line", "points": [[1, 1], [2, 2]], "fill": "#00FF00"}])
+    assert plan_changes(parent, ArtworkPlan.model_validate(more)) == 1
+    assert plan_changes(parent, ArtworkPlan.model_validate(plan_dict(background="#000000"))) == 1
+    assert plan_changes(parent, ArtworkPlan.model_validate(plan_dict(operations=parent["operations"][:1]))) == 1
+
+
+def test_develop_rejects_a_copy_of_the_parent(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    scheduler.run_tick(force_action="experiment")
+    parent = scheduler.db.developable_artworks(1)[0]
+    copy = json.dumps(parent["params"]["plan"])
+    llm = ScriptedLLM({"artwork_plan": copy})
+    scheduler.llm = scheduler.decision.backend = llm
+
+    scheduler.run_tick(force_action="develop")
+
+    event = last_event(scheduler)
+    assert event["status"] == "error"
+    assert "changes only 0 operation" in event["error"]
+    assert sum(1 for r in llm.requests if r.get("task") == "artwork_plan") == 3
+    retry = [r for r in llm.requests if r.get("task") == "artwork_plan"][1]
+    assert "changes only 0" in retry["user_prompt"]  # the model is told why
+
+
+def test_develop_sends_the_critique_and_produces_a_different_image(studio_root: Path) -> None:
+    llm = ScriptedLLM()
+    scheduler = make_scheduler(studio_root, llm)
+    scheduler.run_tick(force_action="experiment")
+    parent = scheduler.db.developable_artworks(1)[0]
+    scheduler.run_tick(force_action="critique")
+    llm.overrides["artwork_decision"] = json.dumps({"choice": "revise", "reasoning": "Needs depth."})
+    scheduler.run_tick(force_action="decide")
+
+    scheduler.run_tick(force_action="develop")
+
+    event = last_event(scheduler)
+    assert event["status"] == "ok", event["error"]
+    assert event["result"]["data"]["changes_from_parent"] >= 3
+    request = [r for r in llm.requests if r.get("task") == "artwork_plan"][-1]
+    assert "feedback_on_parent" in request["user_prompt"]
+    assert "Needs depth" in request["user_prompt"]
+    assert "REVISION" in request["system_prompt"]
+    child = scheduler.db.get_artwork(event["result"]["data"]["artwork_id"])
+    parent_pixels = Image.open(studio_root / parent["path"]).tobytes()
+    child_pixels = Image.open(studio_root / child["path"]).tobytes()
+    assert parent_pixels != child_pixels
+
+
+# ---------- behaviour nudges ----------
+def fixed_decision(action: str):
+    return lambda _ctx: json.dumps(
+        {"action": action, "reasoning": "Again.", "params": {}, "expected_next": None}
+    )
+
+
+def test_repeating_an_action_three_times_nudges_the_artist_away(studio_root: Path) -> None:
+    llm = ScriptedLLM({"decision": fixed_decision("reflect")})
+    scheduler = make_scheduler(studio_root, llm)
+    for _ in range(3):
+        scheduler.run_tick()
+    availability = {a["name"]: a for a in scheduler.action_availability()}
+    assert availability["reflect"]["allowed"] is True
+    assert availability["reflect"]["artist_may_choose"] is False
+    assert "3 times in a row" in availability["reflect"]["nudge"]
+
+    scheduler.run_tick()  # the model asks for reflect again
+    assert last_event(scheduler)["action"] == "rest"  # not offered; falls back
+    scheduler.run_tick(force_action="reflect")  # you can still run it
+    assert last_event(scheduler)["status"] == "ok"
+
+
+def test_rest_is_never_nudged(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root, ScriptedLLM({"decision": fixed_decision("rest")}))
+    for _ in range(4):
+        scheduler.run_tick()
+    rest = next(a for a in scheduler.action_availability() if a["name"] == "rest")
+    assert rest["artist_may_choose"] is True
+
+
+def test_unreviewed_drafts_block_new_work_until_critiqued(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    for _ in range(3):
+        scheduler.run_tick(force_action="experiment")
+        scheduler.run_tick(force_action="rest")  # avoid the repeat rule
+    availability = {a["name"]: a for a in scheduler.action_availability()}
+    for name in ("experiment", "develop"):
+        assert availability[name]["artist_may_choose"] is False
+        assert "waiting for a critique" in availability[name]["nudge"]
+    assert availability["critique"]["artist_may_choose"] is True
+
+
+def test_unstudied_images_block_more_seeking(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    for i in range(3):
+        image = studio_root / "data" / "sources" / f"s{i}.png"
+        image.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (8, 8)).save(image)
+        scheduler.db.add_source("local", str(i), f"S{i}", None, "file://x", "local", f"data/sources/s{i}.png")
+    seek = next(a for a in scheduler.action_availability() if a["name"] == "seek_inspiration")
+    assert seek["artist_may_choose"] is False and "studied" in seek["nudge"]
+
+
+def test_behaviour_rules_can_be_turned_off(studio_root: Path) -> None:
+    path = studio_root / "config.yaml"
+    text = path.read_text(encoding="utf-8").replace("max_repeats: 3", "max_repeats: 0")
+    path.write_text(text, encoding="utf-8")
+    scheduler = make_scheduler(studio_root, ScriptedLLM({"decision": fixed_decision("reflect")}))
+    for _ in range(4):
+        scheduler.run_tick()
+    assert [e["action"] for e in scheduler.db.last_events(4)] == ["reflect"] * 4

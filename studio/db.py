@@ -14,10 +14,13 @@ ARTWORK_COLUMNS = (
     "critique_json, decision_json, publication_json"
 )
 # Columns added after Phase 3; created on demand so older databases keep working.
-ARTWORK_MIGRATION_COLUMNS = {
-    "decision_json": "TEXT",
-    "publication_json": "TEXT",
+MIGRATION_COLUMNS = {
+    "artworks": {"decision_json": "TEXT", "publication_json": "TEXT"},
+    "sources": {"metadata_json": "TEXT"},
 }
+SOURCE_COLUMNS = (
+    "id, provider, source_id, title, artist, url, license, local_path, fetched_at, metadata_json"
+)
 
 
 def utc_now() -> str:
@@ -133,15 +136,16 @@ class Database:
                 );
                 """
             )
-            existing = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(artworks)").fetchall()
-            }
-            for column, column_type in ARTWORK_MIGRATION_COLUMNS.items():
-                if column not in existing:
-                    connection.execute(
-                        f"ALTER TABLE artworks ADD COLUMN {column} {column_type}"
-                    )
+            for table, columns in MIGRATION_COLUMNS.items():
+                existing = {
+                    row["name"]
+                    for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+                }
+                for column, column_type in columns.items():
+                    if column not in existing:
+                        connection.execute(
+                            f"ALTER TABLE {table} ADD COLUMN {column} {column_type}"
+                        )
 
     def initialize_state(self, starting_energy: float) -> None:
         """Insert initial state values without overwriting existing state."""
@@ -299,6 +303,7 @@ class Database:
         url: str,
         license_name: str,
         local_path: str | None,
+        metadata: dict[str, Any] | None = None,
     ) -> tuple[int, bool]:
         """Store source provenance once and return its ID and insertion status."""
         with self.connect() as connection:
@@ -311,8 +316,9 @@ class Database:
             cursor = connection.execute(
                 """
                 INSERT INTO sources(
-                    provider, source_id, title, artist, url, license, local_path, fetched_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    provider, source_id, title, artist, url, license, local_path,
+                    fetched_at, metadata_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     provider,
@@ -323,6 +329,7 @@ class Database:
                     license_name,
                     local_path,
                     utc_now(),
+                    json.dumps(metadata or {}, ensure_ascii=False),
                 ),
             )
             return int(cursor.lastrowid), True
@@ -336,40 +343,39 @@ class Database:
             ).fetchone()
         return int(row["id"]) if row else None
 
+    @staticmethod
+    def _decode_source(row: sqlite3.Row) -> dict[str, Any]:
+        """Decode a sources row, exposing its metadata as a dict."""
+        source = dict(row)
+        raw = source.pop("metadata_json", None)
+        source["metadata"] = json.loads(raw) if raw else {}
+        return source
+
     def get_source(self, source_db_id: int) -> dict[str, Any] | None:
         """Return source metadata by its local SQLite ID."""
         with self.connect() as connection:
             row = connection.execute(
-                """
-                SELECT id, provider, source_id, title, artist, url, license, local_path,
-                       fetched_at
-                FROM sources WHERE id = ?
-                """,
+                f"SELECT {SOURCE_COLUMNS} FROM sources WHERE id = ?",
                 (source_db_id,),
             ).fetchone()
-        return dict(row) if row else None
+        return self._decode_source(row) if row else None
 
     def list_sources(self, limit: int = 20) -> list[dict[str, Any]]:
         """Return recent inspiration and research provenance records."""
         with self.connect() as connection:
             rows = connection.execute(
-                """
-                SELECT id, provider, source_id, title, artist, url, license, local_path,
-                       fetched_at
-                FROM sources ORDER BY id DESC LIMIT ?
-                """,
+                f"SELECT {SOURCE_COLUMNS} FROM sources ORDER BY id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
-        return [dict(row) for row in reversed(rows)]
+        return [self._decode_source(row) for row in reversed(rows)]
 
     def unstudied_sources(self, limit: int = 100) -> list[dict[str, Any]]:
         """List locally saved image sources that have no study record."""
+        columns = ", ".join(f"sources.{c.strip()}" for c in SOURCE_COLUMNS.split(","))
         with self.connect() as connection:
             rows = connection.execute(
-                """
-                SELECT sources.id, sources.provider, sources.source_id, sources.title,
-                       sources.artist, sources.url, sources.license, sources.local_path,
-                       sources.fetched_at
+                f"""
+                SELECT {columns}
                 FROM sources
                 LEFT JOIN studies ON studies.source_db_id = sources.id
                 WHERE sources.local_path IS NOT NULL AND studies.source_db_id IS NULL
@@ -377,7 +383,7 @@ class Database:
                 """,
                 (limit,),
             ).fetchall()
-        return [dict(row) for row in rows]
+        return [self._decode_source(row) for row in rows]
 
     def add_study(
         self,

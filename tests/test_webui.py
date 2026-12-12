@@ -12,12 +12,18 @@ from typing import Any
 import pytest
 from conftest import write_offline_config
 
+from studio.sources.http import PublicAPIClient, SourceRequestError
 from studio.webui.jobs import BusyError, JobRunner
 from studio.webui.server import make_server
 
 
 @pytest.fixture
-def panel(tmp_path: Path):
+def panel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # The stub artist may pick seek or research; keep tests off the internet.
+    def offline(*_args, **_kwargs):
+        raise SourceRequestError("Network access is disabled in tests.")
+
+    monkeypatch.setattr(PublicAPIClient, "get_bytes", offline)
     config_path = write_offline_config(tmp_path / "config.yaml")
     server = make_server(config_path, port=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

@@ -1,33 +1,29 @@
-"""Metropolitan Museum of Art Open Access API client."""
+"""Metropolitan Museum of Art Open Access API client.
 
-from dataclasses import dataclass
+Search moved to the v1.1 endpoint (v1 search was retired in October 2026), but
+single object records are still served from v1.
+"""
+
+import random
 from urllib.parse import urlencode
 
 from .http import PublicAPIClient, SourceRequestError
+from .models import ArtworkSource
 
-MET_API = "https://collectionapi.metmuseum.org/public/collection/v1.1"
+MET_SEARCH_API = "https://collectionapi.metmuseum.org/public/collection/v1.1"
+MET_OBJECT_API = "https://collectionapi.metmuseum.org/public/collection/v1"
 MET_LICENSE = "Public Domain (CC0 1.0)"
 MAX_OBJECTS_EXAMINED = 25
-
-
-@dataclass(frozen=True)
-class ArtworkSource:
-    """Artwork metadata and its image retrieval URL."""
-
-    provider: str
-    source_id: str
-    title: str
-    artist: str | None
-    page_url: str
-    image_url: str
-    license: str
+SEARCH_PAGE_SIZE = 100
 
 
 class MetClient:
     """Search and retrieve only Met records explicitly marked public domain."""
 
-    def __init__(self, http: PublicAPIClient):
+    def __init__(self, http: PublicAPIClient, rng: random.Random | None = None):
         self.http = http
+        # With an rng, results are shuffled so repeated searches show new works.
+        self.rng = rng
 
     def search(self, query: str, limit: int = 1) -> list[ArtworkSource]:
         if limit < 1:
@@ -36,18 +32,20 @@ class MetClient:
             {
                 "q": query.strip() or "painting",
                 "hasImages": "true",
-                "limit": min(100, max(10, limit * 5)),
+                "limit": SEARCH_PAGE_SIZE,
             }
         )
-        result = self.http.get_json(f"{MET_API}/search?{params}")
-        object_ids = result.get("objectIDs") or []
+        result = self.http.get_json(f"{MET_SEARCH_API}/search?{params}")
+        object_ids = list(result.get("objectIDs") or [])
+        if self.rng is not None:
+            self.rng.shuffle(object_ids)
         found: list[ArtworkSource] = []
         # Look at a bounded number of objects so a sparse result stays polite.
         for object_id in object_ids[:MAX_OBJECTS_EXAMINED]:
             if len(found) >= limit:
                 break
             try:
-                artwork = self.http.get_json(f"{MET_API}/objects/{int(object_id)}")
+                artwork = self.http.get_json(f"{MET_OBJECT_API}/objects/{int(object_id)}")
             except SourceRequestError as error:
                 # The search index lists some objects that no longer exist.
                 if error.status_code == 404:
@@ -69,6 +67,8 @@ class MetClient:
                     page_url=f"https://www.metmuseum.org/art/collection/search/{int(object_id)}",
                     image_url=image_url,
                     license=MET_LICENSE,
+                    date=str(artwork.get("objectDate") or "") or None,
+                    medium=str(artwork.get("medium") or "") or None,
                 )
             )
         return found

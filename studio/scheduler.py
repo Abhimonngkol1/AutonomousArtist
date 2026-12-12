@@ -32,6 +32,8 @@ from .sources.wikipedia import WikipediaClient
 from .state import StudioState
 
 HEAVY_ACTIONS = {"seek_inspiration", "study_artwork", "experiment", "develop"}
+# Events that are bookkeeping, not choices the artist made.
+NON_CHOICE_EVENTS = {"consolidation", "approve", "reject"}
 
 
 class Scheduler:
@@ -209,6 +211,7 @@ class Scheduler:
         self.initialize()
         state = StudioState.load(self.db)
         disk_blocked = disk_limit_exceeded(self.project_root, self.config)
+        nudges = self._behaviour_nudges()
         report: list[dict[str, Any]] = []
         for action in self.actions.values():
             reason = "ready"
@@ -225,23 +228,59 @@ class Scheduler:
                 allowed, reason = action.preconditions(state, self.db)
             if action.name == "rest":
                 allowed = True  # resting is always possible
+            nudge = nudges.get(action.name) if allowed else None
             report.append(
                 {
                     "name": action.name,
                     "description": action.description,
                     "allowed": bool(allowed),
                     "reason": reason,
+                    "artist_may_choose": bool(allowed) and nudge is None,
+                    "nudge": nudge,
                     "params": describe_params(action.params_model),
                 }
             )
         return report
 
+    def _behaviour_nudges(self) -> dict[str, str]:
+        """Return {action: reason} for actions the artist should not pick right now."""
+        rules = self.config.behaviour
+        nudges: dict[str, str] = {}
+        if rules.max_repeats:
+            recent = [
+                event["action"]
+                for event in self.db.last_events(rules.max_repeats + 10)
+                if event["action"] not in NON_CHOICE_EVENTS
+            ][-rules.max_repeats:]
+            if (
+                len(recent) == rules.max_repeats
+                and len(set(recent)) == 1
+                and recent[0] != "rest"
+            ):
+                nudges[recent[0]] = (
+                    f"chosen {rules.max_repeats} times in a row; do something different first"
+                )
+        if rules.max_unreviewed_drafts:
+            waiting = len(self.db.uncritiqued_artworks(limit=rules.max_unreviewed_drafts))
+            if waiting >= rules.max_unreviewed_drafts:
+                reason = f"{waiting} drafts are waiting for a critique; review them first"
+                for name in ("experiment", "develop"):
+                    nudges.setdefault(name, reason)
+        if rules.max_unstudied_sources:
+            waiting = len(self.db.unstudied_sources(limit=rules.max_unstudied_sources))
+            if waiting >= rules.max_unstudied_sources:
+                nudges.setdefault(
+                    "seek_inspiration",
+                    f"{waiting} inspiration images are waiting to be studied; study them first",
+                )
+        return nudges
+
     def allowed_actions(self) -> list[StubAction]:
-        """Filter actions by preconditions, caps, energy, and disk guard."""
+        """Actions the artist may choose: runnable now and not nudged away."""
         return [
             self.actions[item["name"]]
             for item in self.action_availability()
-            if item["allowed"]
+            if item["artist_may_choose"]
         ]
 
     def _decision_context(self, allowed: list[StubAction]) -> dict[str, Any]:
@@ -355,13 +394,18 @@ class Scheduler:
             return None
         self.initialize()
         tick_id = self.db.create_tick(trigger)
-        allowed = self.allowed_actions()
+        availability = self.action_availability()
+        allowed = [
+            self.actions[item["name"]] for item in availability if item["artist_may_choose"]
+        ]
+        # You may run anything that can run; behaviour nudges only steer the artist.
+        runnable_names = {item["name"] for item in availability if item["allowed"]}
         context = self._decision_context(allowed)
         allowed_names = {action.name for action in allowed}
         decision_error: str | None = None
 
         if force_action is not None:
-            if force_action not in allowed_names:
+            if force_action not in runnable_names:
                 error = f"Forced action {force_action!r} is not currently allowed."
                 self.db.finish_tick(tick_id, force_action, "error")
                 self.db.add_event(
