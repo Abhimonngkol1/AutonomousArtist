@@ -348,7 +348,7 @@ def test_study_action_saves_vision_notes_embedding_and_memory(studio_root: Path)
         "mood",
         "what_i_could_learn",
     }
-    assert study["embedding_model"] == "rgb-grid-8x8"
+    assert study["embedding_model"] == "rgb-grid-8x8-centred"
     assert len(study["embedding"]) == 192
     assert memory.search("technique storytelling emotion", k=1)
     assert db.get_study(source_id) is not None

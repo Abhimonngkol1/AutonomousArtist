@@ -1,0 +1,170 @@
+"""Keeping new work original: novelty checks, creative challenges, own titles.
+
+A small model left to itself keeps drawing the same picture with the same title.
+Three things push against that:
+
+- every new sketch gets a creative challenge (a constraint on palette,
+  composition, or shapes), chosen at random and not repeated soon;
+- before a sketch is saved it is rendered and compared with the studio's past
+  work; if it is too close to one of them, the model is told which one and why,
+  and asked again;
+- a sketch may not reuse one of the studio's own recent titles.
+"""
+
+import json
+import math
+import random
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from .backends.imagegen import ArtworkPlan
+
+# A new sketch must differ at least this much from every past work (0-1).
+MIN_SKETCH_NOVELTY = 0.3
+# Uncritiqued drafts are compared too (critiqued works keep a stored fingerprint).
+RECENT_DRAFTS_COMPARED = 5
+RECENT_CHALLENGES_KEY = "recent_challenges"
+CHALLENGE_MEMORY = 8
+OWN_TITLE_LOOKBACK = 30
+
+CREATIVE_CHALLENGES = (
+    "Use a dark background and let one bright colour carry the picture.",
+    "Use only warm colours: reds, oranges, ochres.",
+    "Use only cool colours: blues, greens, violets.",
+    "Build the whole picture from polygons; no ellipses or rectangles.",
+    "Build the whole picture from lines of different widths.",
+    "Use only circles and ellipses, overlapping.",
+    "Put the main shape far off-centre and leave most of the canvas empty.",
+    "Fill the canvas edge to edge; leave almost no empty space.",
+    "Compose along a strong diagonal from one corner to the opposite one.",
+    "Use a strict grid of repeated shapes with one that breaks the pattern.",
+    "Work in black, white, and a single accent colour.",
+    "Make one shape huge and everything else tiny.",
+    "Layer large translucent-looking shapes so they seem to overlap like glass.",
+    "Draw a horizon low on the canvas and give most of the space to the sky.",
+    "Use complementary colours side by side for maximum contrast.",
+    "Use a pale, high-key palette with very soft contrast.",
+    "Arrange shapes in a spiral or circle around the centre.",
+    "Make the picture symmetrical, then break the symmetry in one place.",
+    "Suggest motion: shapes that repeat and shift across the canvas.",
+    "Depict a specific object or place from your studies, simplified into shapes.",
+)
+
+
+def cosine_similarity(left: list[float], right: list[float]) -> float:
+    """Cosine similarity of two equal-length vectors; 0.0 when either is all zeros."""
+    if len(left) != len(right):
+        raise ValueError("Vectors must have the same dimensions.")
+    dot = sum(a * b for a, b in zip(left, right))
+    norm = math.sqrt(sum(a * a for a in left)) * math.sqrt(sum(b * b for b in right))
+    return dot / norm if norm else 0.0
+
+
+def novelty_score(
+    embedding: list[float],
+    prior: list[tuple[int, list[float]]],
+) -> tuple[float, int | None, float | None]:
+    """Return (1 - max cosine similarity, nearest artwork id, that similarity).
+
+    Vectors of a different size are skipped. With no comparable prior work the
+    piece is fully novel (1.0).
+    """
+    best_id: int | None = None
+    best_similarity: float | None = None
+    for artwork_id, vector in prior:
+        if len(vector) != len(embedding):
+            continue
+        similarity = cosine_similarity(embedding, vector)
+        if best_similarity is None or similarity > best_similarity:
+            best_id, best_similarity = artwork_id, similarity
+    if best_similarity is None:
+        return 1.0, None, None
+    novelty = min(1.0, max(0.0, 1.0 - best_similarity))
+    return round(novelty, 4), best_id, round(best_similarity, 4)
+
+
+def pick_challenge(db, rng: random.Random | None = None) -> str:
+    """Choose a creative challenge that has not been used recently."""
+    rng = rng or random.Random()
+    try:
+        recent = json.loads(db.get_state().get(RECENT_CHALLENGES_KEY) or "[]")
+    except json.JSONDecodeError:
+        recent = []
+    fresh = [challenge for challenge in CREATIVE_CHALLENGES if challenge not in recent]
+    challenge = rng.choice(fresh or list(CREATIVE_CHALLENGES))
+    db.set_state(RECENT_CHALLENGES_KEY, json.dumps([*recent, challenge][-CHALLENGE_MEMORY:]))
+    return challenge
+
+
+def own_recent_titles(db) -> list[str]:
+    """Titles of the studio's recent works, newest first."""
+    titles = []
+    for artwork in db.list_artworks(limit=OWN_TITLE_LOOKBACK):
+        title = (artwork["params"].get("plan") or {}).get("title")
+        if isinstance(title, str) and title.strip():
+            titles.append(title.strip())
+    return titles
+
+
+def recent_work_summaries(db, limit: int = 5) -> list[dict[str, Any]]:
+    """What the studio's recent works look like, so a new one can differ."""
+    summaries = []
+    for artwork in db.list_artworks(limit=limit):
+        plan = artwork["params"].get("plan") or {}
+        operations = plan.get("operations") or []
+        summaries.append(
+            {
+                "title": plan.get("title"),
+                "background": plan.get("background"),
+                "composition": str(plan.get("composition") or "")[:200],
+                "shapes": sorted({str(op.get("kind")) for op in operations if isinstance(op, dict)}),
+            }
+        )
+    return summaries
+
+
+def reject_own_title(title: str, own_titles: list[str]) -> None:
+    """Refuse a title the studio has already used for another work."""
+    normalized = " ".join(title.casefold().split())
+    for used in own_titles:
+        if normalized == " ".join(used.casefold().split()):
+            raise ValueError(
+                f"you already made a work called '{used[:120]}'; give this new work its own title"
+            )
+
+
+def ensure_artwork_embeddings(ctx: dict[str, Any], embedder) -> None:
+    """Fingerprint critiqued works that lack a vector from the current embedder."""
+    db = ctx["db"]
+    project_root = Path(ctx["project_root"]).resolve()
+    for artwork in db.critiqued_without_embedding(embedder.model_name):
+        image_path = (project_root / artwork["path"]).resolve()
+        if image_path.is_file():
+            db.add_artwork_embedding(
+                int(artwork["id"]), embedder.embed(image_path), embedder.model_name
+            )
+
+
+def plan_novelty(plan: ArtworkPlan, ctx: dict[str, Any]) -> tuple[float, dict[str, Any] | None]:
+    """Render a plan and compare it with past work: (novelty, nearest artwork or None)."""
+    db = ctx["db"]
+    embedder = ctx["get_image_embedder"]()
+    ensure_artwork_embeddings(ctx, embedder)
+    prior = db.artwork_embeddings(embedder.model_name)
+    known = {artwork_id for artwork_id, _ in prior}
+    project_root = Path(ctx["project_root"]).resolve()
+    for draft in db.uncritiqued_artworks(limit=RECENT_DRAFTS_COMPARED):
+        image_path = (project_root / draft["path"]).resolve()
+        if int(draft["id"]) not in known and image_path.is_file():
+            prior.append((int(draft["id"]), embedder.embed(image_path)))
+    if not prior:
+        return 1.0, None
+    image_bytes = ctx["get_image_backend"]().render(plan, size=ctx["image_size"])
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "candidate.png"
+        path.write_bytes(image_bytes)
+        embedding = embedder.embed(path)
+    novelty, nearest_id, _ = novelty_score(embedding, prior)
+    nearest = db.get_artwork(nearest_id) if nearest_id is not None else None
+    return novelty, nearest

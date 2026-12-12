@@ -670,6 +670,15 @@ class Database:
                 (artwork_id, json.dumps(embedding), embedding_model, utc_now()),
             )
 
+    def critiqued_without_embedding(self, embedding_model: str) -> list[dict[str, Any]]:
+        """Critiqued artworks that have no vector from this embedding model yet."""
+        return self._query_artworks(
+            "critique_json IS NOT NULL AND id NOT IN "
+            "(SELECT artwork_id FROM artwork_embeddings WHERE embedding_model = ?)",
+            (embedding_model,),
+            1000,
+        )
+
     def artwork_embeddings(
         self,
         embedding_model: str,

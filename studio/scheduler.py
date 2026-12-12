@@ -272,7 +272,9 @@ class Scheduler:
         """Count things done successfully since the last reflection (rest excluded)."""
         count = 0
         for event in reversed(self.db.last_events(80)):
-            if event["action"] == "reflect" and event["status"] == "ok":
+            # A reflection that was skipped as "nothing new" also counts: try
+            # again only once new things have happened.
+            if event["action"] == "reflect" and event["status"] in {"ok", "skipped"}:
                 break
             if event["action"] not in {"rest", "reflect", *NON_CHOICE_EVENTS} and event["status"] == "ok":
                 count += 1

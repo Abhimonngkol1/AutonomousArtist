@@ -1,12 +1,12 @@
 """Critique one of the studio's own artworks against a rubric and its past work."""
 
 import json
-import math
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..originality import cosine_similarity, ensure_artwork_embeddings, novelty_score  # noqa: F401
 from ..safety import quote_untrusted_text
 from ..state import StudioState
 from .base import ActionResult, StubAction
@@ -38,38 +38,6 @@ class CritiqueOutput(BaseModel):
     suggestions: str = Field(min_length=1, max_length=800)
 
 
-def cosine_similarity(left: list[float], right: list[float]) -> float:
-    """Cosine similarity of two equal-length vectors; 0.0 when either is all zeros."""
-    if len(left) != len(right):
-        raise ValueError("Vectors must have the same dimensions.")
-    dot = sum(a * b for a, b in zip(left, right))
-    norm = math.sqrt(sum(a * a for a in left)) * math.sqrt(sum(b * b for b in right))
-    return dot / norm if norm else 0.0
-
-
-def novelty_score(
-    embedding: list[float],
-    prior: list[tuple[int, list[float]]],
-) -> tuple[float, int | None, float | None]:
-    """Return (1 - max cosine similarity, nearest artwork id, that similarity).
-
-    Vectors of a different size are skipped. With no comparable prior work the
-    piece is fully novel (1.0).
-    """
-    best_id: int | None = None
-    best_similarity: float | None = None
-    for artwork_id, vector in prior:
-        if len(vector) != len(embedding):
-            continue
-        similarity = cosine_similarity(embedding, vector)
-        if best_similarity is None or similarity > best_similarity:
-            best_id, best_similarity = artwork_id, similarity
-    if best_similarity is None:
-        return 1.0, None, None
-    novelty = min(1.0, max(0.0, 1.0 - best_similarity))
-    return round(novelty, 4), best_id, round(best_similarity, 4)
-
-
 class CritiqueAction(StubAction):
     name = "critique"
     params_model = ArtworkParams
@@ -99,6 +67,7 @@ class CritiqueAction(StubAction):
 
         embedder = ctx["get_image_embedder"]()
         embedding = embedder.embed(image_path)
+        ensure_artwork_embeddings(ctx, embedder)  # older works, e.g. after a new embedder
         prior = db.artwork_embeddings(embedder.model_name, exclude_id=artwork_id)
         novelty, nearest_id, nearest_similarity = novelty_score(embedding, prior)
         db.add_artwork_embedding(artwork_id, embedding, embedder.model_name)

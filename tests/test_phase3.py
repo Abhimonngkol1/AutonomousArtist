@@ -133,9 +133,11 @@ def test_experiment_rejects_blocklisted_artist_before_llm_call(
     assert scheduler.db.artwork_counts() == {}
 
 
-def test_invalid_plan_retries_once_then_fails_without_saving(
+def test_invalid_plan_retries_then_fails_without_saving(
     studio_root: Path,
 ) -> None:
+    from studio.actions.experiment import SKETCH_ATTEMPTS
+
     class InvalidPlanLLM:
         def __init__(self) -> None:
             self.calls = 0
@@ -152,7 +154,7 @@ def test_invalid_plan_retries_once_then_fails_without_saving(
 
     event = scheduler.db.last_events(1)[0]
     assert event["status"] == "error"
-    assert backend.calls == 2
+    assert backend.calls == SKETCH_ATTEMPTS  # a new sketch gets three tries
     assert scheduler.db.artwork_counts() == {}
     assert not list((studio_root / "data" / "artworks").glob("*.png"))
 

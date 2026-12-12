@@ -19,18 +19,25 @@ class ImageEmbedder(Protocol):
 
 
 class PixelGridEmbedder:
-    """Small normalized RGB grid feature vector for offline tests."""
+    """Small RGB grid feature vector: a free, model-free stand-in for OpenCLIP.
+
+    Values are centred on mid-grey before normalising. Raw pixel values are all
+    positive, so their cosine similarity is high for almost any two pictures (a
+    plain red canvas scored only 0.31 novelty against a teal artwork); centred,
+    identical pictures still score 0 and unrelated ones close to 1.
+    """
 
     @property
     def model_name(self) -> str:
-        return "rgb-grid-8x8"
+        # Renamed when centring was added, so older raw vectors are never mixed in.
+        return "rgb-grid-8x8-centred"
 
     def embed(self, image_path: Path) -> list[float]:
         from PIL import Image
 
         with Image.open(image_path) as image:
             resized = image.convert("RGB").resize((8, 8))
-            values = [value / 255.0 for pixel in resized.getdata() for value in pixel]
+            values = [value / 255.0 - 0.5 for pixel in resized.getdata() for value in pixel]
         magnitude = sum(value * value for value in values) ** 0.5
         if magnitude:
             return [value / magnitude for value in values]

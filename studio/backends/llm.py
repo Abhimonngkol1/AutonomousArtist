@@ -66,6 +66,16 @@ class StubLLM:
             )
         if task == "artwork_plan":
             stage = context.get("artwork_stage", "sketch")
+            # Like a real model asked for something new: once the studio has work,
+            # a sketch gets its own number, background, and an extra band of colour.
+            try:
+                request = json.loads(str(context.get("user_prompt", "")).split("\n")[0])
+            except json.JSONDecodeError:
+                request = {}
+            earlier = request.get("recent_own_works") if isinstance(request, dict) else None
+            variant = stage == "sketch" and bool(earlier)
+            shown = str(earlier).count('"title"')
+            number = shown + 1 if shown < 5 else self._random.randint(6, 10**6)
             operations = [
                 {
                     "kind": "ellipse",
@@ -139,7 +149,7 @@ class StubLLM:
             return json.dumps(
                 {
                     "title": (
-                        "Quiet Forms Study"
+                        (f"Quiet Forms Study {number}" if variant else "Quiet Forms Study")
                         if stage == "sketch"
                         else "Layered Quiet Forms"
                     ),
@@ -149,8 +159,24 @@ class StubLLM:
                     "composition": (
                         "Warm circular forms sit above a layered, asymmetrical landscape."
                     ),
-                    "background": "#F2EBDD",
-                    "operations": operations,
+                    "background": (
+                        "#%06X" % self._random.randint(0, 0xFFFFFF) if variant else "#F2EBDD"
+                    ),
+                    "operations": (
+                        [
+                            {
+                                "kind": "rectangle",
+                                "points": [[0, 0], [1000, self._random.randint(300, 700)]],
+                                "fill": "#%06X" % self._random.randint(0, 0xFFFFFF),
+                            },
+                            *(
+                                {**op, "fill": "#%06X" % self._random.randint(0, 0xFFFFFF)}
+                                for op in operations
+                            ),
+                        ]
+                        if variant
+                        else operations
+                    ),
                 }
             )
         if task == "research_pick":

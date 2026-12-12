@@ -106,10 +106,17 @@ def test_critique_writes_rubric_scores_novelty_and_memory(studio_root: Path) -> 
     assert "critique" not in last_event(scheduler)["result"]["allowed_actions"]
 
 
-def test_novelty_drops_when_a_near_duplicate_is_added(studio_root: Path) -> None:
+def test_novelty_drops_when_a_near_duplicate_is_added(studio_root: Path, monkeypatch) -> None:
+    import studio.actions.experiment as experiment_module
+
+    # Experiments normally refuse near-duplicates; switch that off to test critique.
+    monkeypatch.setattr(experiment_module, "MIN_SKETCH_NOVELTY", 0.0)
     scheduler = make_scheduler(studio_root)
     first = experiment(scheduler)
-    second = experiment(scheduler)  # the stub LLM draws the same plan again
+    plan = scheduler.db.get_artwork(first)["params"]["plan"]
+    duplicate = json.dumps({**plan, "title": "The Same Again"})
+    scheduler.llm = scheduler.decision.backend = ScriptedPlanLLM(duplicate)
+    second = experiment(scheduler)
 
     forced(scheduler, "critique", first)
     forced(scheduler, "critique", second)
@@ -217,6 +224,19 @@ def publish_ready(scheduler: Scheduler) -> int:
     decided = forced(scheduler, "decide", artwork_id)
     assert decided["result"]["data"]["choice"] == "publish", decided["result"]
     return artwork_id
+
+
+class ScriptedPlanLLM(StubLLM):
+    """Stub LLM that always draws the given plan."""
+
+    def __init__(self, plan: str):
+        super().__init__(seed=1)
+        self.plan = plan
+
+    def generate(self, context):
+        if context.get("task") == "artwork_plan":
+            return self.plan
+        return super().generate(context)
 
 
 def test_publish_without_approval_updates_gallery(studio_root: Path) -> None:
