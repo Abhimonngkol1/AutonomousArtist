@@ -6,6 +6,37 @@ configurable model backends, open-access inspiration and study, sourced
 research, a lightweight local drawing backend, and self-critique, review
 decisions, publishing, and a static local gallery.
 
+## Control panel (easiest way to use Studio)
+
+```powershell
+python -m studio ui
+```
+
+This opens `http://127.0.0.1:8765/` in your browser. Keep the terminal window
+open while you use it; press Ctrl+C there to stop. Use `--port 8766` if 8765 is
+busy, or `--no-browser` to start it without opening a tab.
+
+- **Studio**: energy, mood, what's queued, today's caps, and which models are in
+  use. Every action has a card saying whether it can run now (and why not), with
+  boxes for its optional params, plus **Run** and **Dry run**. **Let the artist
+  choose** runs one normal tick; **What would it choose?** asks without acting.
+  **Start loop / Stop loop** runs the artist on its own, with your own wait between
+  ticks (e.g. 0.1-0.2 minutes to watch it). "What's happening" shows the running
+  action, then its result, reasoning, params, and any error.
+- **Artworks**: every picture with its critique scores, novelty, decision and
+  reasoning, and earlier versions. Click an image to enlarge it. Pending works
+  have **Approve & publish** and **Reject** buttons. **Build gallery** and
+  **Open gallery** are here too.
+- **Activity**: every tick, newest first; click one for the reasoning, params,
+  recalled memories, and full error.
+- **Diary**, **Memory** (search), **Sources** (inspiration with licences and
+  study notes), and **Health** (the same checks as `doctor`, plus Consolidate).
+
+Actions with real models take 15 s to 2 minutes; the page updates by itself.
+Only one action runs at a time, and manual actions are disabled while the loop
+runs. The panel only accepts connections from this computer. Resetting all data
+stays a terminal command: `python -m studio reset --yes`.
+
 ## Requirements
 
 - Python 3.11 or newer

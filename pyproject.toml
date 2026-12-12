@@ -25,7 +25,7 @@ phase2 = ["open-clip-torch>=2.24,<3"]
 include = ["studio*"]
 
 [tool.setuptools.package-data]
-studio = ["living_artists.txt"]
+studio = ["living_artists.txt", "webui/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

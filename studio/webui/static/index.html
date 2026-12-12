@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Studio · control panel</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Studio <span class="muted">control panel</span></div>
+    <div id="topStatus" class="top-status"></div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="studio" class="active">Studio</button>
+    <button data-tab="artworks">Artworks</button>
+    <button data-tab="activity">Activity</button>
+    <button data-tab="diary">Diary</button>
+    <button data-tab="memory">Memory</button>
+    <button data-tab="sources">Sources</button>
+    <button data-tab="health">Health</button>
+  </nav>
+
+  <div id="banner" class="banner hidden"></div>
+
+  <main>
+    <!-- Studio -->
+    <section id="tab-studio" class="tab active">
+      <div class="grid-2">
+        <div class="card">
+          <h2>State</h2>
+          <div id="stateBox"></div>
+        </div>
+        <div class="card">
+          <h2>What's happening</h2>
+          <div id="jobBox" class="job-box"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <h2>Autonomous loop</h2>
+          <span id="loopState" class="pill"></span>
+        </div>
+        <p class="muted">The artist picks one action per tick, then waits a random time in this range.
+          Use a short range (e.g. 0.1–0.2 min) to watch it work.</p>
+        <div class="row">
+          <label>Wait between ticks (minutes)
+            <input id="loopMin" type="number" min="0" step="0.1"> –
+            <input id="loopMax" type="number" min="0" step="0.1">
+          </label>
+          <button id="loopStart" class="primary">Start loop</button>
+          <button id="loopStop">Stop loop</button>
+        </div>
+        <div id="loopInfo" class="muted small"></div>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <h2>Actions</h2>
+          <div class="row">
+            <button id="chooseBtn" class="primary">Let the artist choose</button>
+            <button id="chooseDryBtn" title="Ask the artist what it would do, without doing it">What would it choose?</button>
+          </div>
+        </div>
+        <p class="muted">Run one specific action now. Blocked actions say why. Leave fields empty for defaults.</p>
+        <div id="actionsGrid" class="actions-grid"></div>
+      </div>
+    </section>
+
+    <!-- Artworks -->
+    <section id="tab-artworks" class="tab">
+      <div class="row-between">
+        <div class="row">
+          <label>Show
+            <select id="artFilter">
+              <option value="">all</option>
+              <option value="draft">draft</option>
+              <option value="pending">pending approval</option>
+              <option value="published">published</option>
+              <option value="archived">archived</option>
+              <option value="discarded">discarded</option>
+            </select>
+          </label>
+          <span id="artCount" class="muted"></span>
+        </div>
+        <div class="row">
+          <button id="buildGallery">Build gallery</button>
+          <a id="openGallery" href="/files/data/gallery/index.html" target="_blank" rel="noopener">Open gallery ↗</a>
+        </div>
+      </div>
+      <div id="artGrid" class="art-grid"></div>
+    </section>
+
+    <!-- Activity -->
+    <section id="tab-activity" class="tab">
+      <p class="muted">Every tick, newest first. Click a row for the artist's reasoning, params, and any error.</p>
+      <div id="eventsList"></div>
+    </section>
+
+    <!-- Diary -->
+    <section id="tab-diary" class="tab">
+      <div class="card">
+        <h2>Artistic statement</h2>
+        <p id="statement" class="statement"></p>
+      </div>
+      <div id="diaryList"></div>
+    </section>
+
+    <!-- Memory -->
+    <section id="tab-memory" class="tab">
+      <div class="card">
+        <form id="memoryForm" class="row">
+          <input id="memoryQuery" type="search" placeholder="Search the artist's memories, e.g. blue, composition, Art Nouveau" class="grow">
+          <button class="primary">Search</button>
+        </form>
+      </div>
+      <div id="memoryList"></div>
+    </section>
+
+    <!-- Sources -->
+    <section id="tab-sources" class="tab">
+      <p class="muted">Inspiration images and research the artist has collected, with licences.</p>
+      <div id="sourcesList" class="art-grid"></div>
+    </section>
+
+    <!-- Health -->
+    <section id="tab-health" class="tab">
+      <div class="card">
+        <div class="row-between">
+          <h2>Backend checks</h2>
+          <button id="runDoctor">Run checks again</button>
+        </div>
+        <div id="doctorList"></div>
+      </div>
+      <div class="card">
+        <h2>Maintenance</h2>
+        <div class="row">
+          <button id="consolidateBtn">Consolidate memories now</button>
+        </div>
+        <p class="muted small">Resetting all data stays a terminal command on purpose:
+          <code>python -m studio reset --yes</code></p>
+      </div>
+    </section>
+  </main>
+
+  <div id="lightbox" class="lightbox hidden"><img alt=""></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

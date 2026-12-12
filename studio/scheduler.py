@@ -204,28 +204,45 @@ class Scheduler:
             )
         return self.wikipedia_client
 
-    def allowed_actions(self) -> list[StubAction]:
-        """Filter actions by preconditions, caps, energy, and disk guard."""
+    def action_availability(self) -> list[dict[str, Any]]:
+        """Report every action with whether it may run now and, if not, why."""
         self.initialize()
         state = StudioState.load(self.db)
         disk_blocked = disk_limit_exceeded(self.project_root, self.config)
-        allowed: list[StubAction] = []
+        report: list[dict[str, Any]] = []
         for action in self.actions.values():
+            reason = "ready"
             if remaining_cap(self.db, self.config, action.name) == 0:
-                continue
-            if disk_blocked and action.name != "rest":
-                continue
-            if (
+                allowed, reason = False, "daily cap reached"
+            elif disk_blocked and action.name != "rest":
+                allowed, reason = False, "data folder is over the disk limit"
+            elif (
                 state.energy < self.config.scheduler.low_energy_threshold
                 and action.name in HEAVY_ACTIONS
             ):
-                continue
-            can_run, _ = action.preconditions(state, self.db)
-            if can_run:
-                allowed.append(action)
-        if not any(action.name == "rest" for action in allowed):
-            allowed.append(self.actions["rest"])
-        return allowed
+                allowed, reason = False, "energy is too low"
+            else:
+                allowed, reason = action.preconditions(state, self.db)
+            if action.name == "rest":
+                allowed = True  # resting is always possible
+            report.append(
+                {
+                    "name": action.name,
+                    "description": action.description,
+                    "allowed": bool(allowed),
+                    "reason": reason,
+                    "params": describe_params(action.params_model),
+                }
+            )
+        return report
+
+    def allowed_actions(self) -> list[StubAction]:
+        """Filter actions by preconditions, caps, energy, and disk guard."""
+        return [
+            self.actions[item["name"]]
+            for item in self.action_availability()
+            if item["allowed"]
+        ]
 
     def _decision_context(self, allowed: list[StubAction]) -> dict[str, Any]:
         state = StudioState.load(self.db)

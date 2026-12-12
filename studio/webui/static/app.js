@@ -1,0 +1,439 @@
+"use strict";
+// Studio control panel. All text from the studio (which includes model output)
+// is inserted with textContent via el(), never as HTML.
+
+// ---------- helpers ----------
+const $ = (id) => document.getElementById(id);
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key === "text") node.textContent = value;
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat()) {
+    if (child === undefined || child === null || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+const api = {
+  async get(path) {
+    const response = await fetch(path, { cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || response.statusText);
+    return data;
+  },
+  async post(path, body = {}) {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Studio-UI": "1" },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || response.statusText);
+    return data;
+  },
+};
+
+function banner(message, isError = false) {
+  const box = $("banner");
+  if (!message) { box.classList.add("hidden"); return; }
+  box.textContent = message;
+  box.classList.toggle("error", isError);
+  box.classList.remove("hidden");
+  clearTimeout(banner.timer);
+  banner.timer = setTimeout(() => box.classList.add("hidden"), 8000);
+}
+
+async function guarded(fn) {
+  try { await fn(); } catch (error) { banner(error.message, true); }
+}
+
+const statusClass = (status) =>
+  ({ ok: "ok", published: "ok", done: "ok", error: "bad", discarded: "bad",
+     pending: "warn", skipped: "warn", dry_run: "info", draft: "info", running: "info" }[status] || "");
+
+const pill = (text, cls = statusClass(text)) => el("span", { class: `pill ${cls}`, text });
+
+function when(ts) {
+  if (!ts) return "";
+  const date = new Date(ts);
+  return isNaN(date) ? ts : date.toLocaleString();
+}
+
+function pre(value) {
+  return el("pre", { text: typeof value === "string" ? value : JSON.stringify(value, null, 2) });
+}
+
+function showImage(url) {
+  const box = $("lightbox");
+  box.querySelector("img").src = url;
+  box.classList.remove("hidden");
+}
+$("lightbox").addEventListener("click", () => $("lightbox").classList.add("hidden"));
+
+// ---------- state ----------
+let status = null;
+let lastFinishedJobId = null;
+let activeTab = "studio";
+const busy = () => Boolean(status && (status.job || status.loop.running));
+
+// ---------- tabs ----------
+const loaders = {
+  studio: loadActions,
+  artworks: loadArtworks,
+  activity: loadEvents,
+  diary: loadDiary,
+  memory: async () => {},
+  sources: loadSources,
+  health: loadDoctor,
+};
+
+function showTab(name) {
+  if (!(name in loaders)) name = "studio";
+  activeTab = name;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${name}`));
+  if (location.hash !== `#${name}`) history.replaceState(null, "", `#${name}`);
+  guarded(loaders[name]);
+}
+
+$("tabs").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-tab]");
+  if (button) showTab(button.dataset.tab);
+});
+
+// ---------- status polling ----------
+async function poll() {
+  try {
+    status = await api.get("/api/status");
+    renderTopStatus();
+    renderState();
+    renderLoop();
+    const jobs = await api.get("/api/job");
+    renderJob(jobs);
+    const newest = jobs.history[0];
+    if (newest && newest.id !== lastFinishedJobId) {
+      const firstLoad = lastFinishedJobId === null;
+      lastFinishedJobId = newest.id;
+      if (!firstLoad) guarded(loaders[activeTab]);
+      if (!firstLoad && activeTab !== "studio") loadActions().catch(() => {});
+    }
+    setActionButtonsEnabled(!busy());
+  } catch (error) {
+    $("topStatus").replaceChildren(pill("panel can't reach the studio — is `python -m studio ui` still running?", "bad"));
+  }
+}
+
+function renderTopStatus() {
+  const b = status.backends;
+  const items = [
+    pill(`LLM: ${b.llm}`), pill(`vision: ${b.vision}`), pill(`drawing: ${b.image}`),
+  ];
+  if (status.loop.running) items.push(pill("loop running", "ok"));
+  if (status.job) items.push(pill("working…", "info"));
+  if (status.stop_file) items.push(pill("STOP file present", "bad"));
+  $("topStatus").replaceChildren(...items);
+}
+
+function renderState() {
+  const s = status;
+  const low = s.energy < s.low_energy_threshold;
+  const counts = Object.entries(s.artwork_counts);
+  $("stateBox").replaceChildren(
+    el("dl", { class: "kv" },
+      el("dt", { text: "Energy" }),
+      el("dd", {},
+        `${s.energy.toFixed(0)} / 100${low ? " — too tired for heavy work" : ""}`,
+        el("div", { class: `meter ${low ? "low" : ""}` }, el("span", { style: `width:${s.energy}%` }))),
+      el("dt", { text: "Mood" }), el("dd", { text: s.mood }),
+      el("dt", { text: "Queued next" }),
+      el("dd", { text: s.queued_action ? `${s.queued_action.action} ${JSON.stringify(s.queued_action.params)}` : "nothing" }),
+      el("dt", { text: "Artworks" }),
+      el("dd", {}, counts.length ? counts.map(([k, v]) => pill(`${v} ${k}`)) : "none yet"),
+      el("dt", { text: "Used today" }),
+      el("dd", { class: "caps" }, s.caps.map((c) =>
+        pill(`${c.name} ${c.used}/${c.limit}`, c.used >= c.limit ? "bad" : ""))),
+      el("dt", { text: "Approval" }),
+      el("dd", { text: s.require_human_approval ? "you approve works before they're published" : "works publish automatically" }),
+    ),
+  );
+}
+
+function renderLoop() {
+  const loop = status.loop;
+  $("loopState").replaceChildren();
+  $("loopState").textContent = loop.running ? "running" : "stopped";
+  $("loopState").className = `pill ${loop.running ? "ok" : ""}`;
+  if (!$("loopMin").value) {
+    $("loopMin").value = status.tick_interval_minutes[0];
+    $("loopMax").value = status.tick_interval_minutes[1];
+  }
+  $("loopStart").disabled = loop.running || Boolean(status.job);
+  $("loopStop").disabled = !loop.running;
+  const parts = [];
+  if (loop.running) {
+    parts.push(`${loop.ticks_run} tick(s) so far.`);
+    if (status.job) parts.push("Working on a tick now; Stop takes effect after it finishes.");
+    else if (loop.next_tick_at) {
+      const seconds = Math.max(0, Math.round(loop.next_tick_at - Date.now() / 1000));
+      parts.push(`Next tick in ${seconds >= 120 ? Math.round(seconds / 60) + " min" : seconds + " s"}.`);
+    }
+  } else if (loop.stopped_reason) {
+    parts.push(`Stopped: ${loop.stopped_reason}.`);
+  }
+  if (loop.last_error) parts.push(`Last error: ${loop.last_error}`);
+  $("loopInfo").textContent = parts.join(" ");
+}
+
+function renderEventDetail(event) {
+  return el("div", { class: "detail" },
+    event.reasoning && el("div", {}, el("div", { class: "label", text: "Why the artist chose this" }), el("div", { text: event.reasoning })),
+    Object.keys(event.params || {}).length > 0 && el("div", {}, el("div", { class: "label", text: "Params" }), pre(event.params)),
+    event.params_error && el("div", {}, el("div", { class: "label", text: "Params the model sent were unusable; defaults used" }), pre(event.params_error)),
+    event.decision_error && el("div", {}, el("div", { class: "label", text: "Invalid decision (fell back to rest)" }), pre(event.decision_error)),
+    Object.keys(event.data || {}).length > 0 && el("details", {}, el("summary", { text: "Result data" }), pre(event.data)),
+    event.retrieved_memories && event.retrieved_memories.length > 0 && el("details", {},
+      el("summary", { text: `Memories it recalled (${event.retrieved_memories.length})` }),
+      el("ul", {}, event.retrieved_memories.map((m) => el("li", { text: m.text })))),
+    event.error && el("div", {}, el("div", { class: "label", text: "Error" }), pre(event.error)),
+  );
+}
+
+function renderJob(jobs) {
+  const box = $("jobBox");
+  const current = jobs.current;
+  if (current) {
+    box.replaceChildren(
+      el("div", { class: "summary" }, el("span", { class: "spinner" }), current.label),
+      el("div", { class: "muted", text: `${current.seconds}s so far. Real models take 15 s – 2 min per action.` }),
+    );
+    return;
+  }
+  const last = jobs.history[0];
+  if (!last) {
+    box.replaceChildren(el("p", { class: "muted", text: "Idle. Run an action below, or start the loop." }));
+    return;
+  }
+  const children = [
+    el("div", { class: "row" }, pill(last.state), el("strong", { text: last.label }), el("span", { class: "muted", text: `${last.seconds}s · ${when(last.ended_at)}` })),
+  ];
+  if (last.error) children.push(pre(last.traceback || last.error));
+  const result = last.result || {};
+  if (result.summary) children.push(el("p", { class: "summary", text: result.summary }));
+  for (const event of result.events || []) {
+    children.push(el("div", { class: "row" }, pill(event.status), el("strong", { text: event.action })));
+    children.push(el("p", { class: "summary", text: event.summary }));
+    children.push(renderEventDetail(event));
+  }
+  box.replaceChildren(...children);
+}
+
+// ---------- actions ----------
+function paramInput(action, name, description) {
+  const id = `p-${action}-${name}`;
+  let input;
+  if (name === "provider") {
+    input = el("select", { id }, ["", "met", "artic", "local"].map((v) => el("option", { value: v, text: v || "(default)" })));
+  } else if (name.endsWith("_id") || name === "count") {
+    input = el("input", { id, type: "number", min: 1, placeholder: "default" });
+  } else {
+    input = el("input", { id, type: "text", placeholder: "optional" });
+  }
+  input.dataset.param = name;
+  return el("label", { for: id }, `${name} — ${description}`, input);
+}
+
+function collectParams(card) {
+  const params = {};
+  card.querySelectorAll("[data-param]").forEach((input) => {
+    const value = input.value.trim();
+    if (!value) return;
+    params[input.dataset.param] = input.type === "number" ? Number(value) : value;
+  });
+  return params;
+}
+
+async function runAction(action, params, dryRun) {
+  await api.post("/api/tick", { action, params, dry_run: dryRun });
+  banner(`${dryRun ? "Dry run" : "Running"}: ${action || "artist chooses"}. Watch "What's happening".`);
+  if (activeTab !== "studio") showTab("studio");
+  poll();
+}
+
+async function loadActions() {
+  const actions = await api.get("/api/actions");
+  $("actionsGrid").replaceChildren(...actions.map((action) => {
+    const card = el("div", { class: `action ${action.allowed ? "" : "blocked"}` },
+      el("div", { class: "row-between" }, el("span", { class: "name", text: action.name }),
+        pill(action.allowed ? "available" : "blocked", action.allowed ? "ok" : "")),
+      el("div", { class: "muted", text: action.description }),
+      !action.allowed && el("div", { class: "why muted", text: `Why not: ${action.reason}` }),
+      Object.entries(action.params).map(([name, description]) => paramInput(action.name, name, description)),
+    );
+    const run = el("button", { class: "primary", "data-run": "1", disabled: !action.allowed,
+      onclick: () => guarded(() => runAction(action.name, collectParams(card), false)) }, "Run");
+    const dry = el("button", { "data-run": "1", disabled: !action.allowed,
+      title: "Record that it was chosen, but don't do it",
+      onclick: () => guarded(() => runAction(action.name, collectParams(card), true)) }, "Dry run");
+    run.dataset.allowed = dry.dataset.allowed = action.allowed ? "1" : "0";
+    card.append(el("div", { class: "buttons" }, run, dry));
+    return card;
+  }));
+  setActionButtonsEnabled(!busy());
+}
+
+function setActionButtonsEnabled(enabled) {
+  document.querySelectorAll("[data-run]").forEach((b) => { b.disabled = !enabled || b.dataset.allowed === "0"; });
+  $("chooseBtn").disabled = !enabled;
+  $("chooseDryBtn").disabled = !enabled;
+  $("consolidateBtn").disabled = !enabled;
+}
+
+$("chooseBtn").addEventListener("click", () => guarded(() => runAction(null, {}, false)));
+$("chooseDryBtn").addEventListener("click", () => guarded(() => runAction(null, {}, true)));
+$("loopStart").addEventListener("click", () => guarded(async () => {
+  await api.post("/api/loop/start", { min_minutes: Number($("loopMin").value), max_minutes: Number($("loopMax").value) });
+  banner("Loop started. The artist now acts on its own.");
+  poll();
+}));
+$("loopStop").addEventListener("click", () => guarded(async () => {
+  await api.post("/api/loop/stop");
+  banner("Stopping. If a tick is in progress it finishes first.");
+  poll();
+}));
+
+// ---------- artworks ----------
+function scoreRows(critique) {
+  if (!critique || !critique.scores) return null;
+  const rows = Object.entries(critique.scores).flatMap(([k, v]) =>
+    [el("span", { text: k.replace("_", " ") }), el("span", { text: `${v}/10` })]);
+  rows.push(el("strong", { text: "overall" }), el("strong", { text: `${critique.overall}` }));
+  if (critique.novelty !== undefined) rows.push(el("span", { text: "novelty" }), el("span", { text: Number(critique.novelty).toFixed(2) }));
+  return el("div", { class: "scores" }, rows);
+}
+
+function artCard(art) {
+  const card = el("div", { class: "art", id: `art-${art.id}` },
+    art.image_url && el("img", { class: "main", src: art.image_url, alt: art.title, loading: "lazy", onclick: () => showImage(art.image_url) }),
+  );
+  const body = el("div", { class: "body" },
+    el("div", { class: "title", text: art.title }),
+    el("div", { class: "row" }, el("span", { class: "muted", text: `#${art.id}` }), pill(art.stage, ""), pill(art.status)),
+    art.artist_note && el("div", { class: "muted small", text: art.artist_note }),
+    scoreRows(art.critique),
+    art.critique && art.critique.summary && el("div", { class: "small", text: art.critique.summary }),
+    art.decision && el("div", { class: "small" }, el("strong", { text: `Decided: ${art.decision.choice}. ` }), art.decision.reasoning),
+    art.lineage.length > 0 && el("div", { class: "lineage" }, "From:",
+      art.lineage.map((p) => el("img", { src: p.image_url, title: `#${p.id} ${p.stage}`, alt: `#${p.id}`, onclick: () => showImage(p.image_url) }))),
+    (art.prompt || art.composition) && el("details", {}, el("summary", { text: "Prompt and plan" }),
+      art.prompt && el("div", { class: "small", text: `Prompt: ${art.prompt}` }),
+      art.composition && el("div", { class: "small", text: `Composition: ${art.composition}` })),
+  );
+  if (art.status === "pending") {
+    body.append(el("div", { class: "row" },
+      el("button", { class: "primary", onclick: () => guarded(async () => {
+        const r = await api.post(`/api/artworks/${art.id}/approve`); banner(r.summary); loadArtworks(); poll();
+      }) }, "Approve & publish"),
+      el("button", { onclick: () => guarded(async () => {
+        const r = await api.post(`/api/artworks/${art.id}/reject`); banner(r.summary); loadArtworks(); poll();
+      }) }, "Reject"),
+    ));
+  }
+  card.append(body);
+  return card;
+}
+
+async function loadArtworks() {
+  const filter = $("artFilter").value;
+  const items = await api.get(`/api/artworks?limit=300${filter ? `&status=${filter}` : ""}`);
+  $("artCount").textContent = `${items.length} work(s)`;
+  $("artGrid").replaceChildren(...(items.length ? items.map(artCard) : [el("p", { class: "muted", text: "No artworks here yet. Run Experiment on the Studio tab." })]));
+}
+$("artFilter").addEventListener("change", () => guarded(loadArtworks));
+$("buildGallery").addEventListener("click", () => guarded(async () => {
+  const r = await api.post("/api/gallery/build"); banner("Gallery rebuilt."); window.open(r.url, "_blank", "noopener");
+}));
+
+// ---------- activity ----------
+async function loadEvents() {
+  const events = await api.get("/api/events?limit=200");
+  $("eventsList").replaceChildren(...(events.length ? events.map((event) =>
+    el("details", { class: "event" },
+      el("summary", {},
+        el("span", { class: "muted", text: `tick ${event.tick_id}` }),
+        el("strong", { text: event.action }),
+        pill(event.status),
+        el("span", { text: event.summary })),
+      renderEventDetail(event),
+      el("div", { class: "detail muted small", text: when(event.ts) }),
+    )) : [el("p", { class: "muted", text: "Nothing has happened yet." })]));
+}
+
+// ---------- diary ----------
+async function loadDiary() {
+  const data = await api.get("/api/diary?limit=200");
+  $("statement").textContent = data.statement || "No artistic statement yet — it appears after the artist reflects.";
+  $("diaryList").replaceChildren(...(data.entries.length ? data.entries.map((entry) =>
+    el("div", { class: "entry" },
+      el("div", { class: "row" }, pill(entry.kind, ""), el("span", { class: "muted small", text: when(entry.ts) })),
+      el("div", { class: "text", text: entry.text }))) : [el("p", { class: "muted", text: "The diary is empty." })]));
+}
+
+// ---------- memory ----------
+$("memoryForm").addEventListener("submit", (event) => {
+  event.preventDefault();
+  guarded(async () => {
+    const results = await api.get(`/api/memory?k=10&q=${encodeURIComponent($("memoryQuery").value)}`);
+    $("memoryList").replaceChildren(...(results.length ? results.map((item) =>
+      el("div", { class: "entry" },
+        el("div", { class: "row" }, pill(`match ${Number(item.score).toFixed(2)}`, "info"),
+          item.metadata && item.metadata.source && pill(item.metadata.source, "")),
+        el("div", { class: "text", text: item.text }))) : [el("p", { class: "muted", text: "No memories matched." })]));
+  });
+});
+
+// ---------- sources ----------
+async function loadSources() {
+  const sources = await api.get("/api/sources?limit=200");
+  $("sourcesList").replaceChildren(...(sources.length ? sources.map((source) => {
+    const card = el("div", { class: "art" },
+      source.image_url && el("img", { class: "main", src: source.image_url, alt: source.title, loading: "lazy", onclick: () => showImage(source.image_url) }));
+    card.append(el("div", { class: "body" },
+      el("div", { class: "title", text: source.title }),
+      el("div", { class: "row" }, pill(source.provider, ""), source.notes ? pill("studied", "ok") : source.image_url && pill("not studied yet", "warn")),
+      source.artist && el("div", { class: "muted small", text: source.artist }),
+      el("div", { class: "small", text: `Licence: ${source.license || "unknown"}` }),
+      source.url && /^https?:\/\//.test(source.url) && el("a", { href: source.url, target: "_blank", rel: "noopener noreferrer", text: "Original source ↗" }),
+      source.notes && el("details", {}, el("summary", { text: "Study notes" }),
+        Object.entries(source.notes).map(([k, v]) => el("div", { class: "small" }, el("strong", { text: `${k.replaceAll("_", " ")}: ` }), v))),
+    ));
+    return card;
+  }) : [el("p", { class: "muted", text: "No sources yet. Run Seek inspiration or Research." })]));
+}
+
+// ---------- health ----------
+async function loadDoctor() {
+  $("doctorList").replaceChildren(el("p", { class: "muted" }, el("span", { class: "spinner" }), "Checking…"));
+  const checks = await api.get("/api/doctor");
+  $("doctorList").replaceChildren(...checks.map((c) =>
+    el("div", { class: "check" }, pill(c.passed ? "PASS" : "FAIL", c.passed ? "ok" : "bad"),
+      el("strong", { text: c.name }), el("span", { class: "muted", text: c.details }))));
+}
+$("runDoctor").addEventListener("click", () => guarded(loadDoctor));
+$("consolidateBtn").addEventListener("click", () => guarded(async () => {
+  await api.post("/api/consolidate"); banner("Consolidating memories…"); poll();
+}));
+
+// ---------- start ----------
+guarded(async () => {
+  await poll();
+  await loadActions();
+  if (location.hash.length > 1) showTab(location.hash.slice(1));
+});
+setInterval(poll, 2000);

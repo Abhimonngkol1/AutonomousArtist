@@ -64,6 +64,11 @@ def _parser() -> argparse.ArgumentParser:
     reject_parser = subparsers.add_parser("reject", help="Archive a pending artwork")
     reject_parser.add_argument("artwork_id", type=int)
     subparsers.add_parser("build-gallery", help="Write data/gallery/index.html")
+    ui_parser = subparsers.add_parser("ui", help="Open the local control panel in a browser")
+    ui_parser.add_argument("--port", type=int, default=8765)
+    ui_parser.add_argument(
+        "--no-browser", action="store_true", help="Start the server without opening a browser"
+    )
     reset_parser = subparsers.add_parser("reset", help="Delete everything under data/")
     reset_parser.add_argument(
         "--yes", action="store_true", help="Confirm deleting the studio's data"
@@ -71,7 +76,8 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _print_doctor(config, db: Database) -> bool:
+def collect_doctor_checks(config, db: Database) -> list[tuple[str, bool, str]]:
+    """Check every backend and return (name, passed, details or fix hint)."""
     checks: list[tuple[str, bool, str]] = []
     try:
         db.initialize()
@@ -254,6 +260,11 @@ def _print_doctor(config, db: Database) -> bool:
         )
     )
 
+    return checks
+
+
+def _print_doctor(config, db: Database) -> bool:
+    checks = collect_doctor_checks(config, db)
     for name, passed, details in checks:
         print(f"{'PASS' if passed else 'FAIL'} {name}: {details}")
     return all(passed for _, passed, _ in checks)
@@ -319,8 +330,8 @@ def _show_artworks(db: Database, limit: int) -> None:
         )
 
 
-def _review_pending(project_root: Path, db: Database, artwork_id: int, approve: bool) -> None:
-    """Approve or reject a pending artwork and record the choice as an event."""
+def review_pending(project_root: Path, db: Database, artwork_id: int, approve: bool) -> str:
+    """Approve or reject a pending artwork, record an event, and return a summary."""
     artwork = db.get_artwork(artwork_id)
     if artwork is None:
         raise ValueError(f"Artwork {artwork_id} does not exist.")
@@ -343,9 +354,9 @@ def _review_pending(project_root: Path, db: Database, artwork_id: int, approve: 
         tick_id, action, {"artwork_id": artwork_id}, {"summary": summary}, "ok", None, 0.0
     )
     db.finish_tick(tick_id, action, "ok")
-    print(summary)
     if approve:
-        print(f"Gallery: {_console_path(build_gallery(project_root, db))}")
+        build_gallery(project_root, db)
+    return summary
 
 
 def _reset_data(project_root: Path, confirmed: bool) -> None:
@@ -363,6 +374,35 @@ def _reset_data(project_root: Path, confirmed: bool) -> None:
     if data_dir.exists():
         shutil.rmtree(data_dir)
     print(f"Deleted {_console_path(data_dir)}")
+
+
+def _run_ui(config_path: Path, port: int, open_browser: bool) -> int:
+    """Serve the control panel until Ctrl+C."""
+    import threading
+    import webbrowser
+
+    from .webui.server import make_server
+
+    try:
+        server = make_server(config_path, port=port)
+    except OSError as error:
+        raise OSError(
+            f"Port {port} is busy (is the panel already open?). "
+            f"Try `python -m studio ui --port {port + 1}`. ({error})"
+        ) from error
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    print(f"Studio control panel: {url}")
+    print("Keep this window open while you use it. Press Ctrl+C to stop.")
+    if open_browser:
+        threading.Timer(0.5, webbrowser.open, args=(url,)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping the control panel.")
+    finally:
+        server.app.loop.stop("control panel closed")
+        server.server_close()
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -393,6 +433,9 @@ def main(argv: list[str] | None = None) -> int:
                 scheduler.initialize()
                 print("Re-initialized an empty studio.")
             return 0
+        if args.command == "ui":
+            scheduler.initialize()
+            return _run_ui(config_path, args.port, not args.no_browser)
         if args.command == "init":
             scheduler.initialize()
             print(f"Initialized studio at {_console_path(project_root)}")
@@ -467,7 +510,11 @@ def main(argv: list[str] | None = None) -> int:
             _show_artworks(db, args.last)
         elif args.command in {"approve", "reject"}:
             scheduler.initialize()
-            _review_pending(project_root, db, args.artwork_id, args.command == "approve")
+            approve = args.command == "approve"
+            print(review_pending(project_root, db, args.artwork_id, approve))
+            if approve:
+                gallery = project_root / "data" / "gallery" / "index.html"
+                print(f"Gallery: {_console_path(gallery)}")
         elif args.command == "build-gallery":
             scheduler.initialize()
             print(f"Gallery: {_console_path(build_gallery(project_root, db))}")
