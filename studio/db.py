@@ -449,6 +449,9 @@ class Database:
                     continue
                 if key:
                     record = record.get(key) or {}
+                    tried = record.get("topics_tried") if isinstance(record, dict) else None
+                    if isinstance(tried, list):
+                        queries.extend(t.strip() for t in tried if isinstance(t, str) and t.strip())
                 query = record.get("query") if isinstance(record, dict) else None
                 if isinstance(query, str) and query.strip():
                     queries.append(query.strip())

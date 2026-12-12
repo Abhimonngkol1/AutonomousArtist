@@ -22,7 +22,7 @@ from ..memory.diary import Diary
 from ..memory.semantic import SemanticMemory
 from ..textsim import similarity
 from .base import ActionResult, StubAction
-from .research import read_research_queue
+from .research import fresh_topics
 
 # Above these word overlaps a reflection/statement counts as a repeat.
 REPEATED_REFLECTION = 0.6
@@ -146,7 +146,7 @@ class ReflectAction(StubAction):
         request_data = {
             "new_since_last_reflection": [_event_digest(event) for event in new_events],
             "recent_study_lessons": lessons,
-            "research_topics_to_explore_next": read_research_queue(db),
+            "research_topics_to_explore_next": fresh_topics(db, limit=6),
             "related_memories": [item["text"] for item in memories],
             "previous_reflection_do_not_repeat": previous_reflection[:1500],
             "my_abilities": MY_ABILITIES,

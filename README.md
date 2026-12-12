@@ -482,10 +482,15 @@ it repeats the previous reflection, and only replaces the artistic statement whe
 the new one is different. Near-identical memories are not stored twice.
 
 Research also refuses a *topic* it has already covered or tried, not just a page
-it has read: "Realism in modern art" after "Realism" is not searched again. If the
-artist has a queued topic it was curious about, research follows that instead;
-otherwise it stops at once (no network or model call). The decision prompt lists
-both pages read and topics already tried. Topics are
+it has read: "Realism in modern art" after "Realism" is not searched again. A
+small model tends to fixate on one interest, so instead of wasting the visit,
+research moves on to a fresh topic (up to three per visit) when the asked-for one
+is covered or Wikipedia has nothing useful on it. Fresh topics come from the
+artist's own queue, then alternate between the artists behind the works it has
+collected and a starter list of subjects it can use with shapes and colour
+(colour theory, De Stijl, tessellation, Navajo weaving, ...). Every topic passed
+over counts as tried and is not offered again. The decision prompt lists pages
+read, topics already tried, and the fresh topics to explore next. Topics are
 compared by word stems, ignoring generic words such as art, painting,
 technique, and visual.
 

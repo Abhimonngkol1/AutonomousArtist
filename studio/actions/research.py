@@ -3,9 +3,17 @@
 Research builds on itself: pages already researched are skipped, and each
 summary suggests a next topic that is queued for the following research when
 the artist does not name one.
+
+A small model tends to fixate on one interest. So when the asked-for topic is
+already covered, or Wikipedia has nothing useful on it, the visit moves on to a
+fresh topic instead of being wasted: first the artist's own queue, then the
+artists behind the works it has collected, then a starter list of subjects it
+can actually use with its shapes and colours. Every topic passed over counts as
+tried, so none of them is offered again.
 """
 
 import json
+from itertools import zip_longest
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -25,6 +33,49 @@ DEFAULT_TOPIC = "art technique"
 # A topic sharing at least this share of its word stems with an earlier search
 # or researched page counts as already covered ("Realism in art" vs "Realism").
 COVERED_TOPIC_OVERLAP = 0.5
+# How many topics one research visit may try before giving up.
+MAX_TOPICS_PER_VISIT = 3
+# Subjects a shape-and-colour painter can put to direct use.
+STARTER_TOPICS = (
+    "Color theory",
+    "Complementary colors",
+    "Color temperature",
+    "Tints and shades",
+    "Negative space",
+    "Rule of thirds",
+    "Golden ratio",
+    "Symmetry in art",
+    "Tessellation",
+    "Geometric abstraction",
+    "De Stijl",
+    "Suprematism",
+    "Constructivism (art)",
+    "Orphism (art)",
+    "Vorticism",
+    "Bauhaus",
+    "Cubism",
+    "Hard-edge painting",
+    "Color field",
+    "Concrete art",
+    "Op art",
+    "Islamic geometric patterns",
+    "Navajo weaving",
+    "Patchwork",
+    "Mola (art form)",
+    "Kente cloth",
+    "Figure–ground (perception)",
+    "Gestalt psychology",
+    "Silhouette",
+    "Mosaic",
+    "Stained glass",
+    "Woodcut",
+    "Pointillism",
+    "Perspective (graphical)",
+    "Landscape painting",
+    "Still life",
+    "Kinetic art",
+    "Minimalism",
+)
 
 
 def covered_by(query: str, earlier: list[str]) -> str | None:
@@ -33,6 +84,47 @@ def covered_by(query: str, earlier: list[str]) -> str | None:
         if _same(query, topic) or stem_similarity(query, topic) >= COVERED_TOPIC_OVERLAP:
             return topic
     return None
+
+
+def _artist_name(artist: str | None) -> str | None:
+    """'Paul Klee (German, 1879–1940)' -> 'Paul Klee'."""
+    if not artist:
+        return None
+    name = artist.split("(")[0].strip(" ,;")
+    return name if len(name) >= 4 else None
+
+
+def research_history(db: Database) -> list[str]:
+    """Every page researched and topic tried so far."""
+    return [*(source["title"] for source in db.research_sources()), *db.past_research_queries()]
+
+
+def fresh_topics(
+    db: Database, limit: int = 5, earlier: list[str] | None = None
+) -> list[str]:
+    """Topics not yet covered, best first: queue, collected artists, starter list."""
+    earlier = research_history(db) if earlier is None else earlier
+    collected_artists = [
+        _artist_name(source.get("artist"))
+        for source in reversed(db.list_sources(limit=200))
+        if source.get("provider") != "wikipedia"
+    ]
+    artists = list(dict.fromkeys(filter(None, collected_artists)))
+    # Alternate subjects and artists so neither crowds out the other.
+    mixed = [
+        topic
+        for pair in zip_longest(STARTER_TOPICS, artists)
+        for topic in pair
+        if topic is not None
+    ]
+    pool = [*read_research_queue(db), *mixed]
+    chosen: list[str] = []
+    for topic in pool:
+        if len(chosen) >= limit:
+            break
+        if covered_by(topic, [*earlier, *chosen]) is None:
+            chosen.append(topic)
+    return chosen
 
 
 def read_research_queue(db: Database) -> list[str]:
@@ -119,7 +211,8 @@ class ResearchAction(StubAction):
         queue = read_research_queue(db)
         query = str(params.get("query") or "").strip()
         if not query:
-            query = queue[0] if queue else DEFAULT_TOPIC
+            fresh = fresh_topics(db, limit=1)
+            query = fresh[0] if fresh else DEFAULT_TOPIC
         if len(query) > 200:
             raise ValueError("Research query must be 200 characters or fewer.")
         # Whatever happens, this topic has now been tried; drop it from the queue.
@@ -130,47 +223,53 @@ class ResearchAction(StubAction):
         known = db.research_sources()
         known_titles = [source["title"] for source in known]
         earlier_topics = [*known_titles, *db.past_research_queries()]
-        covering = covered_by(query, earlier_topics)
-        switched_from = None
-        if covering is not None:
-            fresh = [topic for topic in remaining if covered_by(topic, earlier_topics) is None]
-            if not fresh:
-                return ActionResult(
-                    status="skipped",
-                    summary=(
-                        f"Already researched: '{query}' is covered by '{covering}'. "
-                        "Pick a topic you have never looked into."
-                    ),
-                    data={"query": query, "covered_by": covering},
-                )
-            # Follow a topic it was already curious about instead of wasting the visit.
-            switched_from, query = query, fresh[0]
-            remaining = [topic for topic in remaining if not _same(topic, query)]
-            _write_queue(db, remaining)
+        to_try = [query] + [
+            topic
+            for topic in fresh_topics(db, limit=MAX_TOPICS_PER_VISIT, earlier=earlier_topics)
+            if not _same(topic, query)
+        ]
         client = ctx["get_wikipedia_client"]()
-        try:
-            candidates = client.candidates(
-                query, skip_page_ids={source["source_id"] for source in known}
-            )
-        except AlreadyResearchedError as error:
-            return ActionResult(
-                status="skipped",
-                summary=(
-                    f"Nothing new: every Wikipedia result for '{query}' is a page I "
-                    "already researched. Try a more specific or different topic."
-                ),
-                data={"query": query, "already_researched": error.titles[:5]},
-            )
-        chosen, why = pick_relevant_page(query, candidates, ctx["generate_llm"])
+        skip_page_ids = {source["source_id"] for source in known}
+        passed_over: list[dict[str, str]] = []
+        chosen = None
+        for topic in to_try[:MAX_TOPICS_PER_VISIT]:
+            covering = covered_by(topic, earlier_topics)
+            if covering is not None:
+                passed_over.append({"topic": topic, "why": f"already covered by '{covering}'"})
+                continue
+            try:
+                candidates = client.candidates(topic, skip_page_ids=skip_page_ids)
+            except AlreadyResearchedError:
+                passed_over.append({"topic": topic, "why": "every result is a page I already read"})
+                continue
+            chosen, why = pick_relevant_page(topic, candidates, ctx["generate_llm"])
+            if chosen is None:
+                passed_over.append({"topic": topic, "why": f"no relevant page: {why[:150]}"})
+                continue
+            break
+        # Topics passed over count as tried: drop them from the queue.
+        remaining = [
+            queued
+            for queued in remaining
+            if not any(_same(queued, item["topic"]) for item in passed_over)
+        ]
         if chosen is None:
+            _write_queue(db, remaining)
             return ActionResult(
                 status="skipped",
-                summary=(
-                    f"Nothing useful: Wikipedia had no new page about '{query}' "
-                    f"({why[:150]}). Try a different topic."
-                ),
-                data={"query": query, "results_seen": [c.title for c in candidates]},
+                summary="Nothing new to research: "
+                + "; ".join(f"'{item['topic']}' ({item['why']})" for item in passed_over)
+                + ". Pick a topic you have never looked into.",
+                data={
+                    "query": query,
+                    "topics_tried": [item["topic"] for item in passed_over],
+                    "passed_over": passed_over,
+                },
             )
+        switched_from = query if not _same(topic, query) else None
+        query = topic
+        remaining = [item for item in remaining if not _same(item, query)]
+        _write_queue(db, remaining)
         source = client.fetch(chosen)
         result = summarize_research(
             source,
@@ -198,7 +297,7 @@ class ResearchAction(StubAction):
         summary = f"Researched {source.title} using Wikipedia."
         if switched_from:
             summary = (
-                f"'{switched_from}' was already covered, so I followed up '{query}' instead. "
+                f"'{switched_from}' had nothing new for me, so I looked into '{query}' instead. "
                 + summary
             )
         if result.takeaway:
@@ -209,6 +308,8 @@ class ResearchAction(StubAction):
             data={
                 "query": query,
                 "switched_from_covered_topic": switched_from,
+                "topics_tried": [item["topic"] for item in passed_over],
+                "passed_over": passed_over,
                 "title": source.title,
                 "url": source.url,
                 "license": source.license,

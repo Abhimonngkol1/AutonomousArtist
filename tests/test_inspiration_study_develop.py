@@ -530,7 +530,7 @@ def test_research_skips_pages_it_already_knows(studio_root: Path) -> None:
 
     event = last_event(scheduler)
     assert event["status"] == "skipped"
-    assert "already researched" in event["result"]["summary"]
+    assert "a page I already read" in event["result"]["summary"]
     assert len(http.fetched) == 2  # nothing fetched or saved again
     assert len(scheduler.db.research_sources()) == 2
 
@@ -697,7 +697,7 @@ def test_no_relevant_page_means_no_research_is_saved(studio_root: Path) -> None:
     scheduler.run_tick(force_action="research", action_params={"query": "Visual rhythm"})
 
     event = last_event(scheduler)
-    assert event["status"] == "skipped" and "Nothing useful" in event["result"]["summary"]
+    assert event["status"] == "skipped" and "no relevant page" in event["result"]["summary"]
     assert http.fetched == [] and scheduler.db.all_memories() == []
 
 
@@ -822,8 +822,58 @@ def test_research_refuses_a_topic_it_already_covered(studio_root: Path) -> None:
         assert event["status"] == "skipped", repeat
         assert "covered by 'Realism'" in event["result"]["summary"]
         assert "never looked into" in event["result"]["summary"]
-    assert http.fetched == ["Realism"]  # no network or model calls for repeats
-    assert sum(1 for r in llm.requests if r.get("task") == "research_pick") == 1
+    assert http.fetched == ["Realism"]
+    # A covered topic is never searched again; only fresh topics are.
+    picked_topics = [
+        json.loads(r["user_prompt"])["topic"]
+        for r in llm.requests
+        if r.get("task") == "research_pick"
+    ]
+    assert picked_topics[0] == "Realism"
+    assert not any("realism" in topic.casefold() for topic in picked_topics[1:])
+
+
+def test_research_on_a_covered_topic_moves_on_to_a_fresh_one(studio_root: Path) -> None:
+    scheduler, http, _ = research_scheduler(
+        studio_root, [(1, "Neural network"), (2, "Complementary colors")]
+    )
+    scheduler.run_tick(force_action="research", action_params={"query": "Neural networks"})
+    scheduler.db.set_state("research_queue", "[]")
+
+    # The model keeps asking for the same thing.
+    scheduler.run_tick(force_action="research", action_params={"query": "Neural networks in art"})
+
+    event = last_event(scheduler)
+    assert event["status"] == "ok", event["result"]
+    data = event["result"]["data"]
+    assert data["switched_from_covered_topic"] == "Neural networks in art"
+    assert data["title"] == "Complementary colors"
+    assert "Neural networks in art" in data["topics_tried"]
+    assert http.fetched == ["Neural network", "Complementary colors"]
+
+
+def test_topics_passed_over_are_not_offered_again(studio_root: Path) -> None:
+    from studio.actions.research import STARTER_TOPICS, fresh_topics
+
+    scheduler, _, _ = research_scheduler(studio_root, [(1, "Realism")])
+    offered = fresh_topics(scheduler.db, limit=3)
+    assert offered == list(STARTER_TOPICS[:3])
+    scheduler.run_tick(force_action="research", action_params={"query": "Realism"})
+    scheduler.run_tick(force_action="research", action_params={"query": "Realism"})
+    tried = last_event(scheduler)["result"]["data"]["topics_tried"]
+    assert tried and not set(tried) & set(fresh_topics(scheduler.db, limit=10))
+
+
+def test_fresh_topics_include_artists_the_studio_collected(studio_root: Path) -> None:
+    from studio.actions.research import fresh_topics
+
+    db = Database(studio_root / "data" / "studio.db")
+    db.initialize()
+    db.add_source(
+        provider="cma", source_id="1", title="Composition", artist="Piet Mondrian (Dutch, 1872–1944)",
+        url="https://clevelandart.org/art/1", license_name="CC0", local_path="data/sources/x.jpg",
+    )
+    assert "Piet Mondrian" in fresh_topics(db, limit=4)
 
 
 def test_topic_similarity_ignores_generic_art_words() -> None:
