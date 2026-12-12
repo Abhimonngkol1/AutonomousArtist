@@ -83,7 +83,9 @@ class CritiqueAction(StubAction):
 
     def run(self, params: dict[str, Any], ctx: dict[str, Any]) -> ActionResult:
         db = ctx["db"]
-        artwork = select_artwork(params, db, lambda n: db.uncritiqued_artworks(limit=n), "critiqued")
+        artwork = select_artwork(params, db, lambda n: db.uncritiqued_artworks(limit=n), "critiqued",
+            strict=not ctx.get("params_from_model", False),
+        )
         artwork_id = int(artwork["id"])
         project_root: Path = ctx["project_root"]
         image_path = resolve_artwork_image(project_root, artwork["path"])

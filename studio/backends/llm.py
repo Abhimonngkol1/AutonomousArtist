@@ -37,8 +37,8 @@ class StubLLM:
                 {
                     "reflection": f"Lately: {latest} I am learning to balance curiosity "
                     "with patient observation.",
-                    "learned": ["Small changes in one choice at a time are easier to judge."],
-                    "next_intention": "Try a warmer accent against a cool field.",
+                    "learned": [f"From {latest[:80]!r}: one change at a time is easier to judge."],
+                    "next_intention": f"Build on {latest[:60]!r} with a warmer accent.",
                     "statement": "I explore quiet forms, restrained palettes, and deliberate variation.",
                 }
             )

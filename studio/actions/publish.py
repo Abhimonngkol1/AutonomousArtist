@@ -61,7 +61,9 @@ class PublishAction(StubAction):
 
     def run(self, params: dict[str, Any], ctx: dict[str, Any]) -> ActionResult:
         db = ctx["db"]
-        artwork = select_artwork(params, db, lambda n: db.publishable_artworks(limit=n), "published")
+        artwork = select_artwork(params, db, lambda n: db.publishable_artworks(limit=n), "published",
+            strict=not ctx.get("params_from_model", False),
+        )
         artwork_id = int(artwork["id"])
         plan = artwork["params"].get("plan") or {}
         critique = artwork["critique"] or {}

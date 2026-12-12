@@ -46,7 +46,9 @@ class DecideAction(StubAction):
 
     def run(self, params: dict[str, Any], ctx: dict[str, Any]) -> ActionResult:
         db = ctx["db"]
-        artwork = select_artwork(params, db, lambda n: db.undecided_artworks(limit=n), "decided")
+        artwork = select_artwork(params, db, lambda n: db.undecided_artworks(limit=n), "decided",
+            strict=not ctx.get("params_from_model", False),
+        )
         artwork_id = int(artwork["id"])
         critique = artwork["critique"] or {}
         depth = len(db.artwork_lineage(artwork_id))

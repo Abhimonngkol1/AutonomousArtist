@@ -60,8 +60,11 @@ def _events_since_last_reflection(db) -> tuple[list[dict[str, Any]], str]:
     for index, event in enumerate(events):
         if event["action"] == "reflect" and event["status"] == "ok":
             start = index + 1
+    # Only things that worked count as news; a string of failed attempts is not.
     new_events = [
-        event for event in events[start:] if event["action"] not in {"rest", "reflect"}
+        event
+        for event in events[start:]
+        if event["action"] not in {"rest", "reflect"} and event["status"] == "ok"
     ][-MAX_NEW_EVENTS:]
     previous = ""
     for entry in reversed(db.last_diary_entries(20)):
@@ -83,6 +86,17 @@ def _event_digest(event: dict[str, Any]) -> dict[str, Any]:
         if data.get(key):
             digest[key] = data[key]
     return digest
+
+
+def _diary_text(output: ReflectionOutput) -> str:
+    """The diary entry: reflection, then what was learned and what comes next."""
+    text = output.reflection.strip()
+    learned = [item.strip() for item in output.learned if item.strip()]
+    if learned:
+        text += "\nLearned: " + "; ".join(learned)
+    if output.next_intention and output.next_intention.strip():
+        text += "\nNext: " + output.next_intention.strip()
+    return text
 
 
 class ReflectAction(StubAction):
@@ -147,11 +161,19 @@ class ReflectAction(StubAction):
                 candidate = ReflectionOutput.model_validate_json(response)
             except (ValidationError, ValueError) as error:
                 raise ValueError(f"Invalid reflection response: {error}") from error
-            overlap = similarity(candidate.reflection, previous_reflection)
+            # Compare whole diary entries: the previous one includes its Learned/Next lines.
+            overlap = similarity(_diary_text(candidate), previous_reflection)
             if previous_reflection and overlap >= REPEATED_REFLECTION:
                 repeat_note = (
                     f"\nYour reflection repeated the previous one ({overlap:.0%} the same words). "
                     "Write only about what is new."
+                )
+                continue
+            echo = similarity(candidate.reflection, current_statement)
+            if current_statement and echo >= REPEATED_REFLECTION:
+                repeat_note = (
+                    f"\nYour reflection only restated current_statement ({echo:.0%} the same "
+                    "words). Write about what happened and what you learned instead."
                 )
                 continue
             output = candidate
@@ -160,17 +182,16 @@ class ReflectAction(StubAction):
         if output is None:
             return ActionResult(
                 status="skipped",
-                summary="Nothing new to reflect on: the reflection only repeated the last one.",
+                summary=(
+                "Nothing new to reflect on: the reflection only repeated the last one "
+                "or the artistic statement."
+            ),
                 data={"repeated_previous_reflection": True},
             )
 
         text = output.reflection.strip()
         learned = [item.strip() for item in output.learned if item.strip()]
-        diary_text = text
-        if learned:
-            diary_text += "\nLearned: " + "; ".join(learned)
-        if output.next_intention and output.next_intention.strip():
-            diary_text += "\nNext: " + output.next_intention.strip()
+        diary_text = _diary_text(output)
         diary.add("reflection", diary_text)
         memory.add(diary_text, {"source": "reflection"})
         for item in learned:

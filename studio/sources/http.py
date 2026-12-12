@@ -6,6 +6,7 @@ import urllib.error
 import urllib.request
 from email.utils import parsedate_to_datetime
 from typing import Any
+from urllib.parse import urlparse
 
 
 class SourceRequestError(RuntimeError):
@@ -14,6 +15,10 @@ class SourceRequestError(RuntimeError):
     def __init__(self, message: str, status_code: int | None = None):
         super().__init__(message)
         self.status_code = status_code
+
+
+class NetworkUnavailableError(SourceRequestError):
+    """The site could not be reached at all (no connection, DNS failure, timeout)."""
 
 
 class PublicAPIClient:
@@ -97,7 +102,9 @@ class PublicAPIClient:
             except (urllib.error.URLError, TimeoutError, OSError) as error:
                 last_error = error
                 if attempt == self.retries:
-                    raise SourceRequestError(f"Source request failed for {url}: {error}") from error
+                    raise NetworkUnavailableError(
+                        f"Could not reach {urlparse(url).netloc} (is the internet down?): {error}"
+                    ) from error
                 time.sleep(min(4.0, 0.5 * (2**attempt)))
 
         raise SourceRequestError(f"Source request failed: {last_error}")

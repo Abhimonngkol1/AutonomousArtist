@@ -62,6 +62,7 @@ behaviour:
   max_unreviewed_drafts: 3    # this many uncritiqued drafts blocks experiment/develop
   max_unstudied_sources: 3    # this many unstudied images blocks seek_inspiration
   reflect_min_new_events: 3   # things to do before reflecting again (rest excluded)
+  offline_retry_minutes: 15   # after a failed connection, wait this long before going online again
   # Boredom: each recent choice of an action adds boredom that fades by
   # boredom_decay per tick over boredom_window ticks (0-1 scale). A bored action
   # costs up to boredom_energy_penalty extra energy, one not done lately gives

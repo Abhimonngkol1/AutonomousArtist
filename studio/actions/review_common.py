@@ -16,12 +16,15 @@ def select_artwork(
     db: Database,
     candidates: Callable[[int], list[dict[str, Any]]],
     purpose: str,
+    strict: bool = True,
 ) -> dict[str, Any]:
     """Pick the requested artwork if it is eligible, otherwise the newest candidate.
 
     ``candidates`` is a Database query such as ``db.uncritiqued_artworks``; a
     requested ``artwork_id`` must appear among its results so a model cannot push
-    an ineligible work through a step.
+    an ineligible work through a step. With ``strict`` (an ID you chose yourself)
+    an ineligible ID is an error; otherwise (the model's suggestion) it falls back
+    to the newest eligible work, the way other model-written params do.
     """
     requested_id = params.get("artwork_id")
     if requested_id is None:
@@ -34,6 +37,8 @@ def select_artwork(
     for artwork in candidates(500):
         if int(artwork["id"]) == requested_id:
             return artwork
+    if not strict:
+        return select_artwork({}, db, candidates, purpose)
     raise ValueError(f"Artwork {requested_id} is not eligible to be {purpose}.")
 
 

@@ -85,6 +85,10 @@ class DevelopAction(StubAction):
                 or (parent["decision"] or {}).get("choice", "revise") != "revise"
             ):
                 parent = None
+        if parent is None and requested_id is not None and ctx.get("params_from_model"):
+            # The model's suggestion is advisory: refine the newest eligible draft.
+            candidates = db.developable_artworks(limit=1)
+            parent = candidates[0] if candidates else None
         if parent is None:
             raise ValueError("No eligible draft artwork was found to develop.")
 

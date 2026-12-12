@@ -124,6 +124,8 @@ class BehaviourConfig(BaseModel):
     max_unstudied_sources: int = Field(default=3, ge=0, le=50)
     # Reflection waits until this many other things have happened since the last one.
     reflect_min_new_events: int = Field(default=3, ge=0, le=50)
+    # After a failed connection, leave online actions alone this long (0: off).
+    offline_retry_minutes: float = Field(default=15, ge=0, le=1440)
     # Boredom (see studio/boredom.py); boredom_decay 0 turns it off.
     boredom_decay: float = Field(default=0.85, ge=0, lt=1)
     boredom_window: int = Field(default=10, ge=1, le=50)

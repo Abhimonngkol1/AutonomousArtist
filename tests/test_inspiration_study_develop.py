@@ -698,3 +698,113 @@ def test_no_relevant_page_means_no_research_is_saved(studio_root: Path) -> None:
     event = last_event(scheduler)
     assert event["status"] == "skipped" and "Nothing useful" in event["result"]["summary"]
     assert http.fetched == [] and scheduler.db.all_memories() == []
+
+
+# ---------- model-chosen artwork IDs and lost connections ----------
+def test_a_stale_artwork_id_from_the_model_falls_back_to_the_waiting_work(studio_root: Path) -> None:
+    set_behaviour(studio_root, **ALL_RULES_OFF)
+    llm = ScriptedLLM()
+    scheduler = make_scheduler(studio_root, llm)
+    scheduler.run_tick(force_action="experiment")
+    scheduler.run_tick(force_action="critique")
+    scheduler.run_tick(force_action="experiment")  # artwork 2 now waits for critique
+    llm.overrides["decision"] = lambda _ctx: json.dumps(
+        {"action": "critique", "reasoning": "Again.", "params": {"artwork_id": 1},
+         "expected_next": None}
+    )
+
+    scheduler.run_tick()  # the model names artwork 1, which is already critiqued
+
+    event = last_event(scheduler)
+    assert event["status"] == "ok", event["error"]
+    assert event["result"]["data"]["artwork_id"] == 2
+    decision = next(r for r in llm.requests if r.get("task", "decision") == "decision")
+    assert "artworks_waiting" in decision
+
+
+def test_an_artwork_id_you_choose_yourself_stays_strict(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    scheduler.run_tick(force_action="experiment")
+    scheduler.run_tick(force_action="critique")
+    scheduler.run_tick(force_action="experiment")
+    scheduler.run_tick(force_action="critique", action_params={"artwork_id": 1})
+    event = last_event(scheduler)
+    assert event["status"] == "error" and "not eligible" in event["error"]
+
+
+def test_lost_connection_raises_network_unavailable() -> None:
+    import urllib.error
+    from unittest.mock import patch
+
+    from studio.sources.http import NetworkUnavailableError
+
+    client = PublicAPIClient(user_agent="test/1.0", timeout_seconds=1, retries=0)
+    with patch("studio.sources.http.urllib.request.urlopen",
+               side_effect=urllib.error.URLError("[Errno 11001] getaddrinfo failed")):
+        with pytest.raises(NetworkUnavailableError, match="is the internet down"):
+            client.get_json("https://en.wikipedia.org/w/rest.php/v1/search/page?q=x")
+
+
+def _log_research(scheduler: Scheduler, error: str | None, minutes_ago: float) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    tick = scheduler.db.create_tick("test")
+    scheduler.db.add_event(tick, "research", {}, {"summary": "x"},
+                           "error" if error else "ok", error, 0.0)
+    ts = (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat()
+    with scheduler.db.connect() as connection:
+        connection.execute("UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events)", (ts,))
+
+
+def test_after_a_lost_connection_the_artist_works_offline_for_a_while(studio_root: Path) -> None:
+    set_behaviour(studio_root, **ALL_RULES_OFF)  # only the offline rule stays on
+    scheduler = make_scheduler(studio_root)
+    offline = "Traceback...\nstudio.sources.http.NetworkUnavailableError: Could not reach x"
+    _log_research(scheduler, offline, minutes_ago=3)
+    nudges = {a["name"]: a["nudge"] for a in scheduler.action_availability()}
+    assert "internet seemed to be down" in nudges["research"]
+    assert "internet seemed to be down" in nudges["seek_inspiration"]
+    assert nudges["experiment"] is None
+
+    _log_research(scheduler, offline, minutes_ago=20)  # long enough ago: try again
+    assert next(a for a in scheduler.action_availability() if a["name"] == "research")["nudge"] is None
+
+    _log_research(scheduler, "ValueError: something else", minutes_ago=1)  # not a connection problem
+    assert next(a for a in scheduler.action_availability() if a["name"] == "research")["nudge"] is None
+
+
+REAL_STATEMENT = (
+    "The studio is currently exploring ways to enhance the artistic statement of 'Formless "
+    "Composition' through the integration of more defined artistic concepts, expanded color "
+    "palettes, and refined visual rhythm to create a more compelling and coherent piece."
+)
+
+
+def test_the_real_repeated_reflection_is_caught(studio_root: Path) -> None:
+    """Ticks 96/100/110 in the real studio: the statement pasted in, plus a Learned line."""
+    copy = json.dumps({
+        "reflection": REAL_STATEMENT,
+        "learned": ["The importance of movement and dynamic composition in art."],
+    })
+    llm = ScriptedLLM({"reflection": copy})
+    scheduler = make_scheduler(studio_root, llm)
+    scheduler.diary.add("statement", REAL_STATEMENT)
+    scheduler.run_tick(force_action="experiment")
+
+    scheduler.run_tick(force_action="reflect")
+
+    event = last_event(scheduler)
+    assert event["status"] == "skipped"
+    retry = [r for r in llm.requests if r.get("task") == "reflection"][-1]
+    assert "only restated current_statement" in retry["user_prompt"]
+
+
+def test_failed_actions_do_not_count_as_news_for_reflection(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    scheduler.run_tick(force_action="reflect")
+    for _ in range(4):
+        tick = scheduler.db.create_tick("test")
+        scheduler.db.add_event(tick, "seek_inspiration", {}, {"summary": "failed"}, "error", "x", 0.0)
+    reflect = next(a for a in scheduler.action_availability() if a["name"] == "reflect")
+    assert reflect["artist_may_choose"] is False
+    assert "only 0 new thing" in reflect["nudge"]
