@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from ..db import Database
+from .params import ActionParams, NoParams
 from ..state import StudioState
 
 
@@ -35,6 +36,7 @@ class StubAction:
     name = "action"
     description = "Run a stub action."
     energy_change = -2.0
+    params_model: type[ActionParams] = NoParams
 
     def preconditions(self, state: StudioState, db: Database) -> tuple[bool, str]:
         """Return whether this stub action can run."""

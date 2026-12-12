@@ -9,6 +9,7 @@ from ..db import utc_now
 from ..safety import quote_untrusted_text
 from ..state import StudioState
 from .base import ActionResult, StubAction
+from .params import ArtworkParams
 from .review_common import request_validated_json, select_artwork
 
 CHOICES = ("publish", "revise", "archive", "discard")
@@ -34,6 +35,7 @@ def allowed_choices(revision_depth: int, max_revisions: int) -> list[str]:
 
 class DecideAction(StubAction):
     name = "decide"
+    params_model = ArtworkParams
     description = "Choose to publish, revise, archive, or discard a critiqued work."
     energy_change = -2.0
 

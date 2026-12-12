@@ -4,12 +4,14 @@ from pathlib import Path
 from typing import Any
 
 from ..actions.base import ActionResult, StubAction
+from .params import DevelopParams
 from ..state import StudioState
 from .artwork_generation import compose_artwork_plan, save_artwork
 
 
 class DevelopAction(StubAction):
     name = "develop"
+    params_model = DevelopParams
     description = "Refine an existing sketch into a new artwork version."
     energy_change = -12.0
 

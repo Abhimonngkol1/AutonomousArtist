@@ -10,6 +10,7 @@ from ..safety import quote_untrusted_text
 from ..state import StudioState
 from .artwork_generation import load_living_artist_names, reject_living_artist_names
 from .base import ActionResult, StubAction
+from .params import ArtworkParams
 from .review_common import request_validated_json, select_artwork
 
 
@@ -49,6 +50,7 @@ def fallback_publication(artwork: dict[str, Any], blocklist: list[str]) -> Publi
 
 class PublishAction(StubAction):
     name = "publish"
+    params_model = ArtworkParams
     description = "Title and publish a work the studio decided to share."
     energy_change = -3.0
 

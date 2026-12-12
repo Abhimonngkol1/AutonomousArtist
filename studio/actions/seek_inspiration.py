@@ -3,17 +3,19 @@
 from typing import Any
 
 from ..actions.base import ActionResult, StubAction
+from .params import SeekParams
 
 
 class SeekInspirationAction(StubAction):
     name = "seek_inspiration"
+    params_model = SeekParams
     description = "Find an open-access artwork or local inspiration image."
     energy_change = -5.0
 
     def run(self, params: dict[str, Any], ctx: dict[str, Any]) -> ActionResult:
-        provider = str(params.get("provider", "met")).lower()
-        count = int(params.get("count", 1))
-        query = str(params.get("query", "painting")).strip()
+        provider = str(params.get("provider") or "met").lower()
+        count = int(params.get("count") or 1)
+        query = str(params.get("query") or "painting").strip()
         if len(query) > 200:
             raise ValueError("Inspiration query must be 200 characters or fewer.")
         sources = ctx["get_inspiration_service"]().seek(provider, query, count)

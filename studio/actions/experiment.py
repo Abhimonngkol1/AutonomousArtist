@@ -4,11 +4,13 @@ from pathlib import Path
 from typing import Any
 
 from ..actions.base import ActionResult, StubAction
+from .params import CreationParams
 from .artwork_generation import compose_artwork_plan, save_artwork
 
 
 class ExperimentAction(StubAction):
     name = "experiment"
+    params_model = CreationParams
     description = "Create a low-resolution experimental sketch."
     energy_change = -12.0
 

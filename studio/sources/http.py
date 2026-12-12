@@ -11,6 +11,10 @@ from typing import Any
 class SourceRequestError(RuntimeError):
     """Raised when a source cannot be fetched or decoded safely."""
 
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+
 
 class PublicAPIClient:
     """Sequential HTTP client with timeouts, small retries, and response bounds."""
@@ -86,7 +90,8 @@ class PublicAPIClient:
                 last_error = error
                 if error.code not in {429, 500, 502, 503, 504} or attempt == self.retries:
                     raise SourceRequestError(
-                        f"Source returned HTTP {error.code} for {url}."
+                        f"Source returned HTTP {error.code} for {url}.",
+                        status_code=error.code,
                     ) from error
                 time.sleep(self._retry_delay(error, attempt))
             except (urllib.error.URLError, TimeoutError, OSError) as error:

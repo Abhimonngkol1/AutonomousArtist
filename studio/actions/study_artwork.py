@@ -4,11 +4,13 @@ from pathlib import Path
 from typing import Any
 
 from ..actions.base import ActionResult, StubAction
+from .params import StudyParams
 from ..state import StudioState
 
 
 class StudyArtworkAction(StubAction):
     name = "study_artwork"
+    params_model = StudyParams
     description = "Study a saved artwork and record visual observations."
     energy_change = -4.0
 

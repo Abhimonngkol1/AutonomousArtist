@@ -3,16 +3,18 @@
 from typing import Any
 
 from ..actions.base import ActionResult, StubAction
+from .params import ResearchParams
 from ..sources.research import summarize_research
 
 
 class ResearchAction(StubAction):
     name = "research"
+    params_model = ResearchParams
     description = "Research an art technique, movement, or concept."
     energy_change = -3.0
 
     def run(self, params: dict[str, Any], ctx: dict[str, Any]) -> ActionResult:
-        query = str(params.get("query", "art technique")).strip()
+        query = str(params.get("query") or "art technique").strip()
         if not query:
             raise ValueError("Research query must not be empty.")
         if len(query) > 200:

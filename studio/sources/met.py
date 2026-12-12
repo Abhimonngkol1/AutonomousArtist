@@ -3,10 +3,11 @@
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
-from .http import PublicAPIClient
+from .http import PublicAPIClient, SourceRequestError
 
 MET_API = "https://collectionapi.metmuseum.org/public/collection/v1.1"
 MET_LICENSE = "Public Domain (CC0 1.0)"
+MAX_OBJECTS_EXAMINED = 25
 
 
 @dataclass(frozen=True)
@@ -41,10 +42,17 @@ class MetClient:
         result = self.http.get_json(f"{MET_API}/search?{params}")
         object_ids = result.get("objectIDs") or []
         found: list[ArtworkSource] = []
-        for object_id in object_ids:
+        # Look at a bounded number of objects so a sparse result stays polite.
+        for object_id in object_ids[:MAX_OBJECTS_EXAMINED]:
             if len(found) >= limit:
                 break
-            artwork = self.http.get_json(f"{MET_API}/objects/{int(object_id)}")
+            try:
+                artwork = self.http.get_json(f"{MET_API}/objects/{int(object_id)}")
+            except SourceRequestError as error:
+                # The search index lists some objects that no longer exist.
+                if error.status_code == 404:
+                    continue
+                raise
             if artwork.get("isPublicDomain") is not True:
                 continue
             image_url = artwork.get("primaryImageSmall") or artwork.get("primaryImage")
