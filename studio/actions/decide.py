@@ -55,9 +55,12 @@ class DecideAction(StubAction):
             if output.choice not in choices:
                 raise ValueError(f"choice {output.choice!r} is not allowed; use one of {choices}")
 
+        schema = DecisionChoice.model_json_schema()
+        schema["properties"]["choice"]["enum"] = choices
         request = {
             "task": "artwork_decision",
             "response_format": "json",
+            "response_schema": schema,
             "allowed_choices": choices,
             "overall": critique.get("overall"),
             "system_prompt": (

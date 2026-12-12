@@ -1,13 +1,17 @@
 backends:
-  llm: stub
+  llm: ollama
   vision: ollama
   image: pillow
   llm_model: qwen3:1.7b
+  # qwen3 thinks by default and runs out of tokens before answering.
+  llm_think: false
   ollama_url: http://localhost:11434
   openai_base_url_env: OPENAI_BASE_URL
   openai_api_key_env: OPENAI_API_KEY
-  request_timeout_seconds: 60
-  max_output_tokens: 512
+  # The first call loads the model from disk, which can take minutes.
+  request_timeout_seconds: 300
+  # Drawing plans with many shapes need room; short answers stop early anyway.
+  max_output_tokens: 1536
   image_size: 512
   vision_model: moondream
   vision_timeout_seconds: 180
@@ -42,7 +46,7 @@ scheduler:
   low_energy_threshold: 20
 
 safety:
-  require_human_approval: false
+  require_human_approval: true
   max_disk_gb: 10
   daily_caps:
     experiment: 20

@@ -16,6 +16,8 @@ class BackendConfig(BaseModel):
     vision: Literal["ollama", "openai_compatible", "stub"] = "stub"
     image: Literal["diffusers", "comfyui", "pillow", "stub"] = "stub"
     llm_model: str = "qwen3:1.7b"
+    # Ollama "think" flag: false disables hidden reasoning; null leaves the model default.
+    llm_think: bool | None = None
     ollama_url: str = "http://localhost:11434"
     openai_base_url_env: str = "OPENAI_BASE_URL"
     openai_api_key_env: str = "OPENAI_API_KEY"

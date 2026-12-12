@@ -27,12 +27,39 @@ python -m studio init
 python -m studio doctor
 ```
 
-The LLM and semantic-memory backends default to `stub`. The checked-in config
-uses the local Ollama vision backend and Pillow for drawing; Ollama and its
-configured vision model must be running for image-study actions. To use the
-vision stub until Ollama is installed, set `backends.vision: stub` in
+The checked-in config runs on local Ollama models: `qwen3:1.7b` as the LLM
+(decisions, drawing plans, critiques, titles, diary) and `moondream` for vision,
+with Pillow for drawing. See "Local models with Ollama" below. To run fully
+offline without Ollama, set `backends.llm: stub` and `backends.vision: stub` in
 `config.yaml`. Hosted LLM environment variables are listed in `.env.example`;
 no secrets are required for local or stub-backed drawing.
+
+## Local models with Ollama
+
+Install Ollama, then from any terminal:
+
+```powershell
+ollama pull qwen3:1.7b
+ollama pull moondream
+python -m studio doctor
+```
+
+Studio loads one model at a time and unloads it after every call
+(`keep_alive: 0`), so both fit a laptop with about 4 GB of GPU memory. Each
+request sends Ollama the exact JSON schema of the expected answer, so small
+models cannot invent fields; for action choices the schema lists only the
+currently allowed actions. Relevant settings in `backends`:
+
+- `llm_think: false` turns off qwen3's hidden reasoning, which otherwise uses up
+  the token budget and returns empty or truncated JSON. Use `null` for models
+  without a thinking mode.
+- `max_output_tokens: 1536` leaves room for drawing plans with many shapes.
+- `request_timeout_seconds: 300` covers the first call, which loads the model
+  from disk (about 2 minutes on a laptop).
+
+moondream is a captioning model and cannot act as the LLM; keep a chat model
+such as qwen3 in `llm_model`. Expect roughly 15-60 s per tick and about 2 minutes
+for `experiment`. The tests always use stub backends, whatever this file selects.
 
 ## Phase 0 commands
 

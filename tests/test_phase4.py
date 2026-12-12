@@ -2,11 +2,11 @@
 
 import json
 import random
-import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import write_offline_config
 
 from studio.actions.critique import novelty_score
 from studio.backends.llm import StubLLM
@@ -22,9 +22,7 @@ OFFLINE_ACTIONS = {"experiment", "develop", "critique", "decide", "publish", "re
 @pytest.fixture
 def studio_root(tmp_path: Path) -> Path:
     config_path = tmp_path / "config.yaml"
-    shutil.copyfile(PROJECT_ROOT / "config.yaml", config_path)
-    text = config_path.read_text(encoding="utf-8").replace("vision: ollama", "vision: stub", 1)
-    config_path.write_text(text, encoding="utf-8")
+    write_offline_config(config_path)
     return tmp_path
 
 

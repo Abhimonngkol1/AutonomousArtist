@@ -1,10 +1,10 @@
 """Acceptance tests for bounded Pillow artwork creation and lineage."""
 
 import json
-import shutil
 from pathlib import Path
 
 import pytest
+from conftest import write_offline_config
 from PIL import Image
 from pydantic import ValidationError
 
@@ -20,13 +20,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 @pytest.fixture
 def studio_root(tmp_path: Path) -> Path:
     config_path = tmp_path / "config.yaml"
-    shutil.copyfile(PROJECT_ROOT / "config.yaml", config_path)
-    config_text = config_path.read_text(encoding="utf-8").replace(
-        "vision: ollama",
-        "vision: stub",
-        1,
-    )
-    config_path.write_text(config_text, encoding="utf-8")
+    write_offline_config(config_path)
     return tmp_path
 
 

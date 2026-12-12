@@ -109,6 +109,7 @@ class CritiqueAction(StubAction):
         request = {
             "task": "critique",
             "response_format": "json",
+            "response_schema": CritiqueOutput.model_json_schema(),
             "novelty": novelty,
             "system_prompt": (
                 "You are an honest art critic reviewing the studio's own work. Score each "

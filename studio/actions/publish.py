@@ -68,6 +68,7 @@ class PublishAction(StubAction):
         request = {
             "task": "publication",
             "response_format": "json",
+            "response_schema": PublicationText.model_json_schema(),
             "working_title": plan.get("title"),
             "system_prompt": (
                 "Give one of your own finished artworks a public title (at most 100 "

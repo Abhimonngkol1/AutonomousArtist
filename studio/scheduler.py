@@ -16,7 +16,7 @@ from .backends.vision import VisionBackend, VisionNotes, create_vision_backend
 from .config import StudioConfig
 from .actions.decide import QUEUED_ACTION_KEY
 from .db import Database
-from .decision import DecisionEngine, DecisionOutput
+from .decision import DecisionEngine, DecisionOutput, decision_schema
 from .gallery import build_gallery
 from .logging_utils import StudioLogger
 from .memory.consolidate import consolidate
@@ -257,6 +257,7 @@ class Scheduler:
                 "and expected_next (action name or null)."
             ),
             "response_format": "json",
+            "response_schema": decision_schema(sorted(a.name for a in allowed)),
             "state": {
                 "energy": state.energy,
                 "active_project_id": state.active_project_id,

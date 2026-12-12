@@ -178,7 +178,13 @@ class HTTPChatLLM:
         system_prompt = str(context.get("system_prompt", "You are the Studio artist."))
         user_prompt = context.get("user_prompt")
         if user_prompt is None:
-            user_prompt = json.dumps(context, ensure_ascii=False, default=str)
+            # Transport settings are not prompt content; keep them out of the message.
+            prompt_data = {
+                key: value
+                for key, value in context.items()
+                if key not in {"system_prompt", "response_format", "response_schema"}
+            }
+            user_prompt = json.dumps(prompt_data, ensure_ascii=False, default=str)
         return [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": str(user_prompt)},
@@ -226,9 +232,11 @@ class OllamaLLM(HTTPChatLLM):
         model: str,
         timeout_seconds: float,
         max_output_tokens: int = 512,
+        think: bool | None = None,
     ):
         super().__init__(model, timeout_seconds, max_output_tokens)
         self.base_url = base_url.rstrip("/")
+        self.think = think
 
     def generate(self, context: dict[str, Any]) -> str:
         payload: dict[str, Any] = {
@@ -238,7 +246,15 @@ class OllamaLLM(HTTPChatLLM):
             "keep_alive": 0,
             "options": {"num_predict": self.max_output_tokens},
         }
-        if context.get("response_format") == "json":
+        if self.think is not None:
+            # Thinking models (e.g. qwen3) otherwise spend the token budget on hidden
+            # reasoning and can return empty or truncated JSON.
+            payload["think"] = self.think
+        schema = context.get("response_schema")
+        if isinstance(schema, dict):
+            # A JSON schema makes Ollama constrain decoding to exactly these fields.
+            payload["format"] = schema
+        elif context.get("response_format") == "json":
             payload["format"] = "json"
         return self._post(
             f"{self.base_url}/api/chat",
@@ -287,6 +303,7 @@ def create_llm_backend(config: BackendConfig) -> LLMBackend:
             config.llm_model,
             config.request_timeout_seconds,
             config.max_output_tokens,
+            think=config.llm_think,
         )
     base_url = os.environ.get(config.openai_base_url_env)
     api_key = os.environ.get(config.openai_api_key_env)

@@ -31,6 +31,13 @@ class DecisionOutput(BaseModel):
         return reasoning
 
 
+def decision_schema(allowed_names: list[str]) -> dict[str, Any]:
+    """JSON schema for a decision whose action must be one of the allowed names."""
+    schema = DecisionOutput.model_json_schema()
+    schema["properties"]["action"]["enum"] = list(allowed_names)
+    return schema
+
+
 class DecisionEngine:
     """Retry invalid LLM output, then safely fall back to rest."""
 

@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 from datetime import date
@@ -10,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from conftest import write_offline_config
 
 from studio.backends.llm import (
     LLMBackend,
@@ -28,7 +28,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def studio_root(tmp_path: Path) -> Path:
-    shutil.copyfile(PROJECT_ROOT / "config.yaml", tmp_path / "config.yaml")
+    write_offline_config(tmp_path / "config.yaml")
     return tmp_path
 
 
@@ -302,3 +302,58 @@ def test_diary_memory_and_consolidate_cli_commands(studio_root: Path) -> None:
     consolidated = run_cli("consolidate")
     assert consolidated.returncode == 0, consolidated.stderr
     assert "Consolidated 3 memories" in consolidated.stdout
+
+
+def test_ollama_sends_response_schema_and_think_flag() -> None:
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b'{"message":{"content":"{}"}}'
+
+    schema = {"type": "object", "properties": {"action": {"enum": ["rest"]}}}
+    ollama = OllamaLLM("http://localhost:11434", "qwen3:1.7b", 5, 1536, think=False)
+    context = {
+        "system_prompt": "Choose.",
+        "response_format": "json",
+        "response_schema": schema,
+        "allowed_actions": [{"name": "rest"}],
+    }
+    with patch(
+        "studio.backends.llm.urllib.request.urlopen", return_value=FakeResponse()
+    ) as urlopen:
+        ollama.generate(context)
+    payload = json.loads(urlopen.call_args.args[0].data)
+    assert payload["format"] == schema
+    assert payload["think"] is False
+    assert payload["options"]["num_predict"] == 1536
+    user_message = json.loads(payload["messages"][1]["content"])
+    assert user_message == {"allowed_actions": [{"name": "rest"}]}
+
+    default = OllamaLLM("http://localhost:11434", "local-model", 5)
+    with patch(
+        "studio.backends.llm.urllib.request.urlopen", return_value=FakeResponse()
+    ) as urlopen:
+        default.generate({"response_format": "json"})
+    payload = json.loads(urlopen.call_args.args[0].data)
+    assert payload["format"] == "json"
+    assert "think" not in payload
+
+
+def test_decision_prompt_schema_lists_only_allowed_actions(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    allowed = scheduler.allowed_actions()
+    context = scheduler._decision_context(allowed)
+    schema_actions = context["response_schema"]["properties"]["action"]["enum"]
+    assert schema_actions == sorted(action.name for action in allowed)
+    assert "develop" not in schema_actions  # no sketch exists yet
+
+
+def test_tests_use_offline_backends_regardless_of_live_config(studio_root: Path) -> None:
+    config, _ = load_config(studio_root / "config.yaml")
+    assert (config.backends.llm, config.backends.vision) == ("stub", "stub")
+    assert config.memory.backend == "stub"

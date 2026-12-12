@@ -138,6 +138,7 @@ def compose_artwork_plan(
             "task": "artwork_plan",
             "artwork_stage": stage,
             "response_format": "json",
+            "response_schema": ArtworkPlan.model_json_schema(),
             "system_prompt": system_prompt,
             "user_prompt": json.dumps(request_data, ensure_ascii=False),
         }
