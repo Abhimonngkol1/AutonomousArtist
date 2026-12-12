@@ -19,6 +19,7 @@
     <button data-tab="diary">Diary</button>
     <button data-tab="memory">Memory</button>
     <button data-tab="sources">Sources</button>
+    <button data-tab="requests">Requests <span id="requestCount" class="pill warn hidden"></span></button>
     <button data-tab="health">Health</button>
   </nav>
 
@@ -123,6 +124,14 @@
     <section id="tab-sources" class="tab">
       <p class="muted">Inspiration images and research the artist has collected, with licences.</p>
       <div id="sourcesList" class="art-grid"></div>
+    </section>
+
+    <!-- Requests -->
+    <section id="tab-requests" class="tab">
+      <p class="muted">Improvements the artist has asked you for, when reflection or research showed
+        it needed something its tools cannot do. Approving only tells the artist you agree; building
+        it is up to you. The artist reads your answers and replies the next time it reflects.</p>
+      <div id="requestsList"></div>
     </section>
 
     <!-- Health -->

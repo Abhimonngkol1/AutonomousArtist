@@ -15,11 +15,16 @@ Effects (see the scheduler): a bored action costs extra energy, an action not
 done recently gives a small energy bonus, boredom sets the mood, the artist is
 told its boredom when choosing, and past ``limit`` it is not offered the action.
 Resting is exempt: it is how the artist recovers.
+
+Fruitless attempts are frustrating: an action that failed or was skipped (e.g.
+research that found nothing new) counts ``FRUITLESS_WEIGHT`` times, so the artist
+cannot circle a dead end just under the limit.
 """
 
 from dataclasses import dataclass
 
 EXEMPT_ACTIONS = frozenset({"rest"})
+FRUITLESS_WEIGHT = 2.0
 
 
 @dataclass(frozen=True)
@@ -38,15 +43,24 @@ class BoredomReport:
         return max(candidates, key=lambda item: item[1]) if candidates else None
 
 
-def boredom_levels(history: list[str], decay: float, window: int) -> BoredomReport:
-    """Compute boredom from chosen actions, oldest first."""
+def boredom_levels(
+    history: list[str] | list[tuple[str, float]], decay: float, window: int
+) -> BoredomReport:
+    """Compute boredom from performed actions, oldest first.
+
+    Entries are action names, or (name, weight) pairs where fruitless attempts
+    weigh more. Levels are capped at 1.
+    """
     if decay <= 0 or window < 1 or not history:
         return BoredomReport({})
     ceiling = sum(decay**age for age in range(window))
     totals: dict[str, float] = {}
-    for age, name in enumerate(reversed(history[-window:])):
-        totals[name] = totals.get(name, 0.0) + decay**age
-    return BoredomReport({name: round(total / ceiling, 3) for name, total in totals.items()})
+    for age, entry in enumerate(reversed(history[-window:])):
+        name, weight = (entry, 1.0) if isinstance(entry, str) else entry
+        totals[name] = totals.get(name, 0.0) + weight * decay**age
+    return BoredomReport(
+        {name: round(min(1.0, total / ceiling), 3) for name, total in totals.items()}
+    )
 
 
 def mood_for(report: BoredomReport, energy: float, low_energy: float, restless_at: float) -> str:

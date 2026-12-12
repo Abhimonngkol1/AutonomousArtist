@@ -51,6 +51,10 @@ def _parser() -> argparse.ArgumentParser:
     events_parser.add_argument("--last", type=int, default=20)
     sources_parser = subparsers.add_parser("sources", help="Show saved source provenance")
     sources_parser.add_argument("--last", type=int, default=20)
+    requests_parser = subparsers.add_parser(
+        "requests", help="Show the artist's improvement requests (answer them in the panel)"
+    )
+    requests_parser.add_argument("--status", choices=["open", "approved", "declined", "done"])
     memory_parser = subparsers.add_parser("memory", help="Search semantic memories")
     memory_parser.add_argument("--query", required=True)
     memory_parser.add_argument("--k", type=int, default=5)
@@ -472,6 +476,18 @@ def main(argv: list[str] | None = None) -> int:
                     f"{source['id']:>4} {source['provider']:<10} {source['title']} | "
                     f"{source['license']} | {source['url']}"
                 )
+        elif args.command == "requests":
+            scheduler.initialize()
+            found = db.list_requests(args.status)
+            if not found:
+                print("No requests.")
+            for request in found:
+                felt = f" (felt {request['times_felt']}x)" if request["times_felt"] > 1 else ""
+                print(f"{request['id']:>4} [{request['status']}] {request['ask']}{felt}")
+                if request["why"]:
+                    print(f"       why: {request['why']}")
+                if request["reply"]:
+                    print(f"       your reply: {request['reply']}")
         elif args.command == "memory":
             scheduler.initialize()
             if args.k < 1:

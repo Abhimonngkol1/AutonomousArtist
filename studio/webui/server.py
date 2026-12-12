@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, quote, urlparse
 from pydantic import ValidationError
 
 from ..actions.research import read_research_queue
+from ..db import REQUEST_STATUSES
 from ..backends.llm import StubLLM, create_llm_backend
 from ..cli import collect_doctor_checks, review_pending
 from ..config import load_config
@@ -180,6 +181,7 @@ class StudioApp:
                 "enabled": bool(config.behaviour.boredom_decay),
             },
             "research_queue": read_research_queue(db),
+            "open_requests": len(db.list_requests("open")),
             "backends": {
                 "llm": backends.llm if backends.llm == "stub" else f"{backends.llm} · {backends.llm_model}",
                 "vision": backends.vision if backends.vision == "stub" else f"{backends.vision} · {backends.vision_model}",
@@ -224,6 +226,21 @@ class StudioApp:
             "statement": db.latest_statement(),
             "entries": list(reversed(db.last_diary_entries(max(1, min(limit, 500))))),
         }
+
+    def requests(self) -> dict[str, Any]:
+        db = self._scheduler().db
+        return {"requests": db.list_requests(limit=300), "statuses": list(REQUEST_STATUSES)}
+
+    def answer_request(self, request_id: int, body: dict[str, Any]) -> dict[str, Any]:
+        status = body.get("status")
+        reply = body.get("reply", "")
+        if not isinstance(status, str) or not isinstance(reply, str):
+            raise ValueError("Send status and reply as text.")
+        if len(reply) > 2000:
+            raise ValueError("Keep the reply under 2000 characters.")
+        db = self._scheduler().db
+        db.answer_request(request_id, status, reply)
+        return db.get_request(request_id) or {}
 
     def memory(self, query: str, k: int) -> list[dict[str, Any]]:
         if not query.strip():
@@ -402,6 +419,8 @@ class Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: app.sources(_int(query, "limit", 100)))
         elif path == "/api/doctor":
             self._dispatch(app.doctor)
+        elif path == "/api/requests":
+            self._dispatch(app.requests)
         elif path == "/api/job":
             self._dispatch(app.jobs.snapshot)
         else:
@@ -473,6 +492,9 @@ class Handler(BaseHTTPRequestHandler):
         elif match := re.fullmatch(r"/api/artworks/(\d+)/(approve|reject)", path):
             artwork_id, verb = int(match.group(1)), match.group(2)
             self._dispatch(lambda: app.review(artwork_id, verb == "approve"))
+        elif match := re.fullmatch(r"/api/requests/(\d+)", path):
+            request_id = int(match.group(1))
+            self._dispatch(lambda: app.answer_request(request_id, body))
         elif path == "/api/gallery/build":
             self._dispatch(app.build_gallery)
         elif path == "/api/consolidate":

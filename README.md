@@ -31,6 +31,9 @@ busy, or `--no-browser` to start it without opening a tab.
   recalled memories, and full error.
 - **Diary**, **Memory** (search), **Sources** (inspiration with licences and
   study notes), and **Health** (the same checks as `doctor`, plus Consolidate).
+- **Requests**: improvements the artist has asked you for (see "The artist's
+  requests" below), with **Approve**, **Decline**, **Mark done**, and a reply box.
+  The tab shows how many are waiting.
 
 Actions with real models take 15 s to 2 minutes; the page updates by itself.
 Only one action runs at a time, and manual actions are disabled while the loop
@@ -413,9 +416,19 @@ first with their critique and earlier versions, and links to `diary.html`.
 `reset` without `--yes` only prints what it would delete.
 
 With the stub image embedder (`image_embeddings.backend: stub`) novelty compares
-8×8 color grids, which only detects near-identical images. Use `open_clip` for a
-meaningful visual similarity. The stub LLM draws the same plan every time, so
-with stubs a second sketch scores novelty ≈ 0 and is sent back for revision.
+8×8 colour grids centred on mid-grey: identical pictures score 0 and unrelated
+ones close to 1, but it sees colour layout, not subject matter. Use `open_clip`
+for similarity that understands what is depicted. (Grids are compared under the
+name `rgb-grid-8x8-centred`; works fingerprinted by an older or different
+embedder are re-fingerprinted automatically.)
+
+**New work has to be new.** Every experiment gets a random creative challenge
+(e.g. "use only warm colours", "compose along a strong diagonal"), not repeated
+for eight sketches, plus a summary of the studio's recent works it must differ
+from. Before a sketch is saved it is rendered and compared with past works and
+recent drafts; if its novelty is below 0.3 the model is told which work it
+resembles and tries again (three attempts). A sketch may not reuse one of the
+studio's recent titles.
 
 ### Behaviour rules
 
@@ -447,7 +460,9 @@ following ticks (`boredom_decay` 0.85 per tick, over `boredom_window` 10 ticks;
 
 With the defaults, doing something twice in a row is fine (0.35) but costs energy;
 three times in a row (0.48) or every other tick (0.46) reaches the limit; every
-third tick (0.27) is allowed. Resting is exempt. The Studio tab shows each
+third tick (0.27) is allowed. Resting is exempt. Fruitless attempts (an action
+that failed, or research and reflection skipped for having nothing new) count
+double, so the artist cannot circle a dead end just under the limit. The Studio tab shows each
 action's boredom. Set `boredom_decay: 0` to turn boredom off.
 
 **Research and reflection build on what came before.** Research sees which pages
@@ -461,6 +476,31 @@ research takeaways, study lessons, critiques) rather than its own earlier
 statements, records what it learned and what it will try next, is discarded if
 it repeats the previous reflection, and only replaces the artistic statement when
 the new one is different. Near-identical memories are not stored twice.
+
+Research also refuses a *topic* it has already covered or tried, not just a page
+it has read: "Realism in modern art" after "Realism" is not searched again. If the
+artist has a queued topic it was curious about, research follows that instead;
+otherwise it stops at once (no network or model call). The decision prompt lists
+both pages read and topics already tried. Topics are
+compared by word stems, ignoring generic words such as art, painting,
+technique, and visual.
+
+### The artist's requests
+
+The artist cannot change its own tools, so it can ask you. Its prompts describe
+what it can do (flat-colour shapes on a 512px canvas, museum images, Wikipedia,
+a small vision model). When a reflection, or research into a technique, shows it
+needs something beyond that, it may file one specific request with the reason,
+for example soft gradients after researching sfumato.
+
+- Requests are not an action: the artist cannot pick "ask for something" when
+  bored. They only come out of reflection and research.
+- The same need again is counted ("felt 3 times") instead of asked again, and a
+  request you approved, declined, or marked done is not repeated.
+- Answer in the panel's **Requests** tab, with an optional reply. Approving only
+  tells the artist you agree; building it is up to you. The artist reads your
+  answers and replies the next time it reflects.
+- `python -m studio requests [--status open]` lists them in the terminal.
 
 ### Phase 4 manual checklist
 

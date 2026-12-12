@@ -14,6 +14,7 @@ ARTWORK_COLUMNS = (
     "critique_json, decision_json, publication_json"
 )
 # Columns added after Phase 3; created on demand so older databases keep working.
+REQUEST_STATUSES = ("open", "approved", "declined", "done")
 MIGRATION_COLUMNS = {
     "artworks": {"decision_json": "TEXT", "publication_json": "TEXT"},
     "sources": {"metadata_json": "TEXT"},
@@ -127,6 +128,17 @@ class Database:
                     embedding_json TEXT NOT NULL,
                     embedding_model TEXT NOT NULL,
                     created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    ask TEXT NOT NULL,
+                    why TEXT NOT NULL DEFAULT '',
+                    source TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'open',
+                    times_felt INTEGER NOT NULL DEFAULT 1,
+                    reply TEXT NOT NULL DEFAULT ''
                 );
                 CREATE TABLE IF NOT EXISTS caps (
                     day TEXT NOT NULL,
@@ -368,6 +380,57 @@ class Database:
                 (limit,),
             ).fetchall()
         return [self._decode_source(row) for row in reversed(rows)]
+
+    # -- improvement requests (the artist's message board to you) ----------
+    def add_request(self, ask: str, why: str, source: str) -> int:
+        """Store a new improvement request from the artist."""
+        now = utc_now()
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "INSERT INTO requests(created_at, updated_at, ask, why, source) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (now, now, ask, why, source),
+            )
+            return int(cursor.lastrowid)
+
+    def felt_again(self, request_id: int, why: str) -> None:
+        """The artist felt the same need again: count it and keep the newest reason."""
+        with self.connect() as connection:
+            connection.execute(
+                "UPDATE requests SET times_felt = times_felt + 1, updated_at = ?, "
+                "why = CASE WHEN ? != '' THEN ? ELSE why END WHERE id = ?",
+                (utc_now(), why, why, request_id),
+            )
+
+    def list_requests(self, status: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+        """Requests, newest activity first, optionally of one status."""
+        query = "SELECT * FROM requests"
+        params: tuple[Any, ...] = ()
+        if status:
+            query += " WHERE status = ?"
+            params = (status,)
+        with self.connect() as connection:
+            rows = connection.execute(
+                query + " ORDER BY updated_at DESC, id DESC LIMIT ?", (*params, limit)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_request(self, request_id: int) -> dict[str, Any] | None:
+        with self.connect() as connection:
+            row = connection.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
+        return dict(row) if row else None
+
+    def answer_request(self, request_id: int, status: str, reply: str = "") -> None:
+        """Record your answer to a request: approved, declined, done, or open again."""
+        if status not in REQUEST_STATUSES:
+            raise ValueError(f"Request status must be one of {', '.join(REQUEST_STATUSES)}.")
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "UPDATE requests SET status = ?, reply = ?, updated_at = ? WHERE id = ?",
+                (status, reply.strip(), utc_now(), request_id),
+            )
+            if cursor.rowcount == 0:
+                raise ValueError(f"No request with ID {request_id}.")
 
     def past_research_queries(self, limit: int = 500) -> list[str]:
         """Topics the studio searched for in earlier research, newest first."""

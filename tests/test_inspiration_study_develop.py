@@ -814,13 +814,14 @@ def test_failed_actions_do_not_count_as_news_for_reflection(studio_root: Path) -
 def test_research_refuses_a_topic_it_already_covered(studio_root: Path) -> None:
     scheduler, http, llm = research_scheduler(studio_root, [(1, "Realism"), (2, "Colour harmony")])
     scheduler.run_tick(force_action="research", action_params={"query": "Realism"})
+    scheduler.db.set_state("research_queue", "[]")  # nothing queued to switch to
 
     for repeat in ("Realism in modern art", "realism in art", "Realism"):
         scheduler.run_tick(force_action="research", action_params={"query": repeat})
         event = last_event(scheduler)
         assert event["status"] == "skipped", repeat
         assert "covered by 'Realism'" in event["result"]["summary"]
-        assert "Try 'colour harmony' next" in event["result"]["summary"]  # the queued topic
+        assert "never looked into" in event["result"]["summary"]
     assert http.fetched == ["Realism"]  # no network or model calls for repeats
     assert sum(1 for r in llm.requests if r.get("task") == "research_pick") == 1
 
@@ -834,3 +835,137 @@ def test_topic_similarity_ignores_generic_art_words() -> None:
     assert covered_by("Formless Composition art movement", known) == "Formless Composition"
     for new_topic in ("Sfumato", "Impressionism", "Oil painting", "Colour harmony"):
         assert covered_by(new_topic, known) is None, new_topic
+
+
+# ---------- improvement requests ----------
+def asking_reflection(ask: str, why: str = "I wanted soft light."):
+    def reply(ctx):
+        data = json.loads(ctx["user_prompt"].split("\n")[0])
+        latest = (data["new_since_last_reflection"] or [{"summary": "quiet"}])[-1]["summary"]
+        return json.dumps({
+            "reflection": f"After {latest} I tried to paint glowing light.",
+            "learned": [f"{latest} taught me about light"],
+            "request_ask": ask,
+            "request_why": why,
+        })
+    return reply
+
+
+def test_reflection_can_ask_for_an_improvement(studio_root: Path) -> None:
+    llm = ScriptedLLM({"reflection": asking_reflection("Give me gradient fills so I can paint soft light.")})
+    scheduler = make_scheduler(studio_root, llm)
+    scheduler.run_tick(force_action="experiment")
+
+    scheduler.run_tick(force_action="reflect")
+
+    [request] = scheduler.db.list_requests()
+    assert request["ask"].startswith("Give me gradient fills")
+    assert request["status"] == "open" and request["source"] == "reflection"
+    assert last_event(scheduler)["result"]["data"]["improvement_request"]["result"] == "new request"
+    prompt = json.loads([r for r in llm.requests if r.get("task") == "reflection"][-1]["user_prompt"])
+    assert "flat-colour shapes" in prompt["my_abilities"]
+
+
+def test_the_same_need_is_counted_not_asked_again(studio_root: Path) -> None:
+    llm = ScriptedLLM({"reflection": asking_reflection("Give me gradient fills so I can paint soft light.")})
+    scheduler = make_scheduler(studio_root, llm)
+    scheduler.run_tick(force_action="experiment")
+    scheduler.run_tick(force_action="reflect")
+    llm.overrides["reflection"] = asking_reflection("Please add gradient fills for soft light.")
+    scheduler.run_tick(force_action="critique")
+    scheduler.run_tick(force_action="reflect")
+
+    [request] = scheduler.db.list_requests()
+    assert request["times_felt"] == 2
+
+
+def test_your_answer_reaches_the_artist_and_is_not_asked_again(studio_root: Path) -> None:
+    llm = ScriptedLLM({"reflection": asking_reflection("Give me gradient fills so I can paint soft light.")})
+    scheduler = make_scheduler(studio_root, llm)
+    scheduler.run_tick(force_action="experiment")
+    scheduler.run_tick(force_action="reflect")
+    [request] = scheduler.db.list_requests()
+    scheduler.db.answer_request(request["id"], "declined", "Not yet: try layering shapes.")
+
+    scheduler.run_tick(force_action="critique")
+    scheduler.run_tick(force_action="reflect")
+
+    prompt = json.loads([r for r in llm.requests if r.get("task") == "reflection"][-1]["user_prompt"].split("\n")[0])
+    [seen] = prompt["my_requests_to_caretaker"]
+    assert seen["status"] == "declined" and seen["your_caretakers_reply"].startswith("Not yet")
+    assert last_event(scheduler)["result"]["data"]["improvement_request"]["result"] == "already declined"
+    assert len(scheduler.db.list_requests()) == 1
+
+
+def test_research_beyond_the_artists_tools_files_a_request(studio_root: Path) -> None:
+    scheduler, _, llm = research_scheduler(studio_root, [(1, "Sfumato")])
+    stub = StubLLM()
+
+    def research_reply(ctx):
+        data = json.loads(stub.generate(ctx))
+        return json.dumps({**data, "request_ask": "Let me blur edges softly.",
+                           "request_why": "Sfumato needs soft blended edges."})
+
+    llm.overrides["research"] = research_reply
+    scheduler.run_tick(force_action="research", action_params={"query": "sfumato"})
+
+    [request] = scheduler.db.list_requests()
+    assert request["source"] == "research" and "Sfumato" in request["why"]
+
+
+def test_requests_are_not_an_action_the_artist_can_pick(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    names = {a["name"] for a in scheduler.action_availability()}
+    assert not any("request" in name for name in names)
+
+
+def test_answering_a_request_validates_the_status(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    request_id = scheduler.db.add_request("More colours", "", "reflection")
+    with pytest.raises(ValueError):
+        scheduler.db.answer_request(request_id, "maybe")
+    with pytest.raises(ValueError):
+        scheduler.db.answer_request(999, "approved")
+
+
+# ---------- frustration and dead ends (from a live run) ----------
+def test_fruitless_attempts_bore_the_artist_twice_as_fast() -> None:
+    from studio.boredom import boredom_levels
+
+    plain = boredom_levels([("research", 1.0), ("critique", 1.0)] * 2, 0.85, 10).of("research")
+    fruitless = boredom_levels([("research", 2.0), ("critique", 1.0)] * 2, 0.85, 10).of("research")
+    assert fruitless == pytest.approx(2 * plain, abs=0.01)
+    assert boredom_levels([("research", 2.0)] * 10, 0.85, 10).of("research") == 1.0  # capped
+
+
+def test_research_dead_ends_are_blocked_quickly(studio_root: Path) -> None:
+    """Live run: 'Neural networks in art' found nothing 15 times, just under the limit."""
+    set_behaviour(studio_root, max_repeats=0)
+    scheduler, _, llm = research_scheduler(studio_root, [(1, "Neural network (machine learning)")])
+    llm.overrides["research_pick"] = json.dumps({"index": -1, "why": "Not about art."})
+    scheduler.run_tick(force_action="research", action_params={"query": "Neural networks in art"})
+    scheduler.run_tick(force_action="critique")  # nothing to critique: refused, not counted
+    scheduler.run_tick(force_action="rest")
+    scheduler.run_tick(force_action="research", action_params={"query": "Generative art"})
+
+    research = next(a for a in scheduler.action_availability() if a["name"] == "research")
+    assert research["artist_may_choose"] is False and "bored of research" in research["nudge"]
+    context = scheduler._decision_context(scheduler.allowed_actions())
+    assert "Neural networks in art" in context["research_topics_already_tried"]
+
+
+def test_a_covered_topic_redirects_to_a_queued_curiosity(studio_root: Path) -> None:
+    from studio.actions.research import read_research_queue
+
+    scheduler, http, _ = research_scheduler(studio_root, [(1, "Realism"), (2, "Colour harmony")])
+    scheduler.run_tick(force_action="research", action_params={"query": "Realism"})
+    assert read_research_queue(scheduler.db) == ["colour harmony"]
+
+    scheduler.run_tick(force_action="research", action_params={"query": "Realism in art"})
+
+    event = last_event(scheduler)
+    assert event["status"] == "ok"
+    assert event["result"]["data"]["switched_from_covered_topic"] == "Realism in art"
+    assert event["result"]["data"]["query"] == "colour harmony"
+    assert http.fetched == ["Realism", "Colour harmony"]
+    assert read_research_queue(scheduler.db) == []

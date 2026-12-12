@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..actions.base import ActionResult, StubAction
 from ..db import Database
+from ..improvement_requests import file_request
 from ..sources.research import summarize_research
 from ..sources.wikipedia import AlreadyResearchedError, SearchCandidate
 from ..textsim import shares_a_stem, stem_similarity
@@ -130,14 +131,22 @@ class ResearchAction(StubAction):
         known_titles = [source["title"] for source in known]
         earlier_topics = [*known_titles, *db.past_research_queries()]
         covering = covered_by(query, earlier_topics)
+        switched_from = None
         if covering is not None:
             fresh = [topic for topic in remaining if covered_by(topic, earlier_topics) is None]
-            hint = f" Try '{fresh[0]}' next." if fresh else " Pick a topic you have never looked into."
-            return ActionResult(
-                status="skipped",
-                summary=f"Already researched: '{query}' is covered by '{covering}'.{hint}",
-                data={"query": query, "covered_by": covering},
-            )
+            if not fresh:
+                return ActionResult(
+                    status="skipped",
+                    summary=(
+                        f"Already researched: '{query}' is covered by '{covering}'. "
+                        "Pick a topic you have never looked into."
+                    ),
+                    data={"query": query, "covered_by": covering},
+                )
+            # Follow a topic it was already curious about instead of wasting the visit.
+            switched_from, query = query, fresh[0]
+            remaining = [topic for topic in remaining if not _same(topic, query)]
+            _write_queue(db, remaining)
         client = ctx["get_wikipedia_client"]()
         try:
             candidates = client.candidates(
@@ -180,7 +189,18 @@ class ResearchAction(StubAction):
             queued = next_topic
             _write_queue(db, [*remaining, next_topic])
 
+        request = file_request(
+            db,
+            result.request_ask,
+            f"While researching {source.title}: {result.request_why or ''}".strip(),
+            "research",
+        )
         summary = f"Researched {source.title} using Wikipedia."
+        if switched_from:
+            summary = (
+                f"'{switched_from}' was already covered, so I followed up '{query}' instead. "
+                + summary
+            )
         if result.takeaway:
             summary += f" Takeaway: {result.takeaway.strip()[:200]}"
         return ActionResult(
@@ -188,6 +208,7 @@ class ResearchAction(StubAction):
             summary=summary,
             data={
                 "query": query,
+                "switched_from_covered_topic": switched_from,
                 "title": source.title,
                 "url": source.url,
                 "license": source.license,
@@ -196,5 +217,6 @@ class ResearchAction(StubAction):
                 "takeaway": result.takeaway,
                 "next_topic_queued": queued,
                 "why_this_page": why,
+                "improvement_request": request,
             },
         )

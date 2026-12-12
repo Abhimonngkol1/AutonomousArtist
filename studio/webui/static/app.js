@@ -91,6 +91,7 @@ const loaders = {
   diary: loadDiary,
   memory: async () => {},
   sources: loadSources,
+  requests: loadRequests,
   health: loadDoctor,
 };
 
@@ -152,6 +153,8 @@ function boredomPills(boredom) {
 
 function renderState() {
   const s = status;
+  $("requestCount").textContent = String(s.open_requests);
+  $("requestCount").classList.toggle("hidden", !s.open_requests);
   const low = s.energy < s.low_energy_threshold;
   const counts = Object.entries(s.artwork_counts);
   $("stateBox").replaceChildren(
@@ -399,6 +402,43 @@ async function loadDiary() {
     el("div", { class: "entry" },
       el("div", { class: "row" }, pill(entry.kind, ""), el("span", { class: "muted small", text: when(entry.ts) })),
       el("div", { class: "text", text: entry.text }))) : [el("p", { class: "muted", text: "The diary is empty." })]));
+}
+
+// ---------- requests ----------
+const REQUEST_STATUS_CLASS = { open: "warn", approved: "ok", declined: "bad", done: "info" };
+
+function requestCard(request) {
+  const reply = el("textarea", { rows: "2", class: "grow", placeholder: "Reply to the artist (optional)" });
+  reply.value = request.reply || "";
+  const answer = (status) => guarded(async () => {
+    await api.post(`/api/requests/${request.id}`, { status, reply: reply.value });
+    banner(`Request ${request.id} marked ${status}.`);
+    await loadRequests();
+  });
+  const buttons = [
+    ["approved", "Approve"], ["declined", "Decline"], ["done", "Mark done"], ["open", "Reopen"],
+  ].filter(([status]) => status !== request.status)
+    .map(([status, label]) => el("button", { onclick: () => answer(status) }, label));
+  return el("div", { class: "entry" },
+    el("div", { class: "row" },
+      pill(request.status, REQUEST_STATUS_CLASS[request.status] || ""),
+      pill(`from ${request.source}`, ""),
+      request.times_felt > 1 && pill(`felt ${request.times_felt} times`, "warn"),
+      el("span", { class: "muted small", text: when(request.updated_at) })),
+    el("div", { class: "text" }, el("strong", { text: request.ask })),
+    request.why && el("div", { class: "muted small", text: request.why }),
+    el("div", { class: "row" }, reply),
+    el("div", { class: "row" }, buttons));
+}
+
+async function loadRequests() {
+  const data = await api.get("/api/requests");
+  const open = data.requests.filter((r) => r.status === "open").length;
+  $("requestCount").textContent = String(open);
+  $("requestCount").classList.toggle("hidden", open === 0);
+  $("requestsList").replaceChildren(...(data.requests.length
+    ? data.requests.map(requestCard)
+    : [el("p", { class: "muted", text: "No requests yet. They appear when the artist reflects or researches and finds something it cannot do." })]));
 }
 
 // ---------- memory ----------

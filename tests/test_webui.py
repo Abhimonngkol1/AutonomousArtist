@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from conftest import write_offline_config
 
+from studio.db import Database
 from studio.sources.http import PublicAPIClient, SourceRequestError
 from studio.webui.jobs import BusyError, JobRunner
 from studio.webui.server import make_server
@@ -241,3 +242,19 @@ def test_loop_honours_stop_file(panel: PanelClient) -> None:
 def test_make_server_refuses_non_local_host(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         make_server(write_offline_config(tmp_path / "config.yaml"), host="0.0.0.0", port=0)
+
+
+def test_requests_tab_lists_and_answers_requests(panel) -> None:
+    db = Database(panel.root / "data" / "studio.db")
+    db.initialize()
+    request_id = db.add_request("Give me gradient fills", "Soft light", "reflection")
+    assert panel.get("/api/status")["open_requests"] == 1
+
+    listed = panel.get("/api/requests")["requests"]
+    assert listed[0]["ask"] == "Give me gradient fills"
+
+    status, answered = panel.post(f"/api/requests/{request_id}", {"status": "approved", "reply": "Working on it"})
+    assert status == 200 and answered["status"] == "approved" and answered["reply"] == "Working on it"
+    assert panel.get("/api/status")["open_requests"] == 0
+    status, _ = panel.post(f"/api/requests/{request_id}", {"status": "nonsense"})
+    assert status == 400
