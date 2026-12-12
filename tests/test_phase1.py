@@ -6,6 +6,8 @@ import subprocess
 import sys
 from datetime import date
 from pathlib import Path
+
+import yaml
 from unittest.mock import patch
 
 import pytest
@@ -70,8 +72,9 @@ def test_fifty_stub_ticks_only_choose_allowed_actions(studio_root: Path) -> None
 
 def test_action_cap_blocks_experiment(studio_root: Path) -> None:
     config_path = studio_root / "config.yaml"
-    text = config_path.read_text(encoding="utf-8").replace("experiment: 20", "experiment: 1")
-    config_path.write_text(text, encoding="utf-8")
+    raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    raw["safety"]["daily_caps"] = {"experiment": 1}  # caps are optional; set one here
+    config_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
     scheduler = make_scheduler(studio_root)
 
     scheduler.run_tick(force_action="experiment")

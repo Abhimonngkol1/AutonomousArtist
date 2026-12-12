@@ -48,12 +48,12 @@ scheduler:
 safety:
   require_human_approval: true
   max_disk_gb: 10
-  daily_caps:
-    experiment: 20
-    llm_calls: 300
-    research: 30
-    seek_inspiration: 20
-    study_artwork: 20
+  # Optional per-day limits; an action not listed here has no limit. Boredom and
+  # the offline rule (see behaviour) already stop runaway repetition. Worth adding
+  # back if you switch to a paid or rate-limited service, for example:
+  #   llm_calls: 300
+  #   seek_inspiration: 20
+  daily_caps: {}
 
 behaviour:
   # Rules that keep the artist from getting stuck; 0 turns a rule off. They only

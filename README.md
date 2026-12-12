@@ -16,7 +16,7 @@ This opens `http://127.0.0.1:8765/` in your browser. Keep the terminal window
 open while you use it; press Ctrl+C there to stop. Use `--port 8766` if 8765 is
 busy, or `--no-browser` to start it without opening a tab.
 
-- **Studio**: energy, mood, what's queued, today's caps, and which models are in
+- **Studio**: energy, mood, boredom, what's queued, any daily caps, and which models are in
   use. Every action has a card saying whether it can run now (and why not), with
   boxes for its optional params, plus **Run** and **Dry run**. **Let the artist
   choose** runs one normal tick; **What would it choose?** asks without acting.
@@ -112,8 +112,11 @@ remove neither the database nor any existing files; add `STOP` and allow its
 current wait to finish. Periodic memory consolidation runs every
 `scheduler.consolidation_interval` ticks.
 
-The SQLite database and JSON-lines logs are created under `data/`. Daily caps
-and energy-based action filtering are configured in `config.yaml`. The default
+The SQLite database and JSON-lines logs are created under `data/`. Energy-based
+action filtering is configured in `config.yaml`. Daily caps
+(`safety.daily_caps`) are optional and off by default; boredom and the offline
+rule already stop runaway repetition. Add caps back (e.g. `llm_calls: 300`) if
+you switch to a paid or rate-limited service. The default
 LLM and semantic-memory backends remain stubs. The configured vision backend
 uses local Ollama; set it to `stub` if Ollama is unavailable.
 
