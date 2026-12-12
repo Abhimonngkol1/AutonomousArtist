@@ -520,12 +520,13 @@ def research_scheduler(root: Path, pages: list[tuple[int, str]]):
 
 
 def test_research_skips_pages_it_already_knows(studio_root: Path) -> None:
-    scheduler, http, _ = research_scheduler(studio_root, [(1, "Realism"), (2, "Realism (arts)")])
+    scheduler, http, _ = research_scheduler(studio_root, [(1, "Realism"), (2, "Realist painting")])
+    # Different topics whose searches return the same pages.
     scheduler.run_tick(force_action="research", action_params={"query": "realism"})
-    scheduler.run_tick(force_action="research", action_params={"query": "realism"})
-    assert http.fetched == ["Realism", "Realism (arts)"]
+    scheduler.run_tick(force_action="research", action_params={"query": "realist painters"})
+    assert http.fetched == ["Realism", "Realist painting"]
 
-    scheduler.run_tick(force_action="research", action_params={"query": "realism"})
+    scheduler.run_tick(force_action="research", action_params={"query": "verism"})
 
     event = last_event(scheduler)
     assert event["status"] == "skipped"
@@ -808,3 +809,28 @@ def test_failed_actions_do_not_count_as_news_for_reflection(studio_root: Path) -
     reflect = next(a for a in scheduler.action_availability() if a["name"] == "reflect")
     assert reflect["artist_may_choose"] is False
     assert "only 0 new thing" in reflect["nudge"]
+
+
+def test_research_refuses_a_topic_it_already_covered(studio_root: Path) -> None:
+    scheduler, http, llm = research_scheduler(studio_root, [(1, "Realism"), (2, "Colour harmony")])
+    scheduler.run_tick(force_action="research", action_params={"query": "Realism"})
+
+    for repeat in ("Realism in modern art", "realism in art", "Realism"):
+        scheduler.run_tick(force_action="research", action_params={"query": repeat})
+        event = last_event(scheduler)
+        assert event["status"] == "skipped", repeat
+        assert "covered by 'Realism'" in event["result"]["summary"]
+        assert "Try 'colour harmony' next" in event["result"]["summary"]  # the queued topic
+    assert http.fetched == ["Realism"]  # no network or model calls for repeats
+    assert sum(1 for r in llm.requests if r.get("task") == "research_pick") == 1
+
+
+def test_topic_similarity_ignores_generic_art_words() -> None:
+    from studio.actions.research import covered_by
+
+    known = ["Realism", "Light in painting", "Formless Composition", "Painting"]
+    assert covered_by("Realism in modern art", known) == "Realism"
+    assert covered_by("light and shadow in painting", known) == "Light in painting"
+    assert covered_by("Formless Composition art movement", known) == "Formless Composition"
+    for new_topic in ("Sfumato", "Impressionism", "Oil painting", "Colour harmony"):
+        assert covered_by(new_topic, known) is None, new_topic

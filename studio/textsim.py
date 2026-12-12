@@ -42,3 +42,24 @@ def shares_a_stem(first: str, second: str) -> bool:
     a = {stem(word)[:6] for word in content_words(first)}
     b = {stem(word)[:6] for word in content_words(second)}
     return bool(a & b)
+
+
+# Words nearly every art topic contains; they say nothing about which topic it is.
+GENERIC_TOPIC_STEMS = frozenset(
+    {"art", "artwor", "paint", "techni", "moveme", "style", "styl", "concep", "visual"}
+)
+
+
+def _stems(text: str) -> set[str]:
+    return {stem(word)[:6] for word in content_words(text)} - GENERIC_TOPIC_STEMS
+
+
+def stem_similarity(first: str, second: str) -> float:
+    """Overlap of topic words, ignoring endings and generic art words.
+
+    'Realism in art' vs 'Realism (arts)' -> 1.0; 'Chiaroscuro' vs 'Sfumato' -> 0.0.
+    """
+    a, b = _stems(first), _stems(second)
+    if not a or not b:
+        return 0.0
+    return len(a & b) / len(a | b)

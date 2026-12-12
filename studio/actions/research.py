@@ -14,13 +14,24 @@ from ..actions.base import ActionResult, StubAction
 from ..db import Database
 from ..sources.research import summarize_research
 from ..sources.wikipedia import AlreadyResearchedError, SearchCandidate
-from ..textsim import shares_a_stem
+from ..textsim import shares_a_stem, stem_similarity
 from .params import ResearchParams
 
 NO_RELEVANT_PAGE = -1
 RESEARCH_QUEUE_KEY = "research_queue"
 MAX_QUEUED_TOPICS = 5
 DEFAULT_TOPIC = "art technique"
+# A topic sharing at least this share of its word stems with an earlier search
+# or researched page counts as already covered ("Realism in art" vs "Realism").
+COVERED_TOPIC_OVERLAP = 0.5
+
+
+def covered_by(query: str, earlier: list[str]) -> str | None:
+    """The earlier topic or page that already covers ``query``, if any."""
+    for topic in earlier:
+        if _same(query, topic) or stem_similarity(query, topic) >= COVERED_TOPIC_OVERLAP:
+            return topic
+    return None
 
 
 def read_research_queue(db: Database) -> list[str]:
@@ -117,6 +128,16 @@ class ResearchAction(StubAction):
 
         known = db.research_sources()
         known_titles = [source["title"] for source in known]
+        earlier_topics = [*known_titles, *db.past_research_queries()]
+        covering = covered_by(query, earlier_topics)
+        if covering is not None:
+            fresh = [topic for topic in remaining if covered_by(topic, earlier_topics) is None]
+            hint = f" Try '{fresh[0]}' next." if fresh else " Pick a topic you have never looked into."
+            return ActionResult(
+                status="skipped",
+                summary=f"Already researched: '{query}' is covered by '{covering}'.{hint}",
+                data={"query": query, "covered_by": covering},
+            )
         client = ctx["get_wikipedia_client"]()
         try:
             candidates = client.candidates(
@@ -153,9 +174,9 @@ class ResearchAction(StubAction):
 
         queued = None
         next_topic = (result.next_topic or "").strip()
-        if next_topic and not any(
-            _same(next_topic, title) for title in [*known_titles, source.title, *remaining, query]
-        ):
+        if next_topic and covered_by(
+            next_topic, [*earlier_topics, source.title, *remaining, query]
+        ) is None:
             queued = next_topic
             _write_queue(db, [*remaining, next_topic])
 

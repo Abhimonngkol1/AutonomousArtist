@@ -369,6 +369,29 @@ class Database:
             ).fetchall()
         return [self._decode_source(row) for row in reversed(rows)]
 
+    def past_research_queries(self, limit: int = 500) -> list[str]:
+        """Topics the studio searched for in earlier research, newest first."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT params_json, result_json FROM events WHERE action = 'research' "
+                "ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        queries: list[str] = []
+        for row in rows:
+            for raw, key in ((row["result_json"], "data"), (row["params_json"], None)):
+                try:
+                    record = json.loads(raw or "{}")
+                except json.JSONDecodeError:
+                    continue
+                if key:
+                    record = record.get(key) or {}
+                query = record.get("query") if isinstance(record, dict) else None
+                if isinstance(query, str) and query.strip():
+                    queries.append(query.strip())
+                    break
+        return queries
+
     def research_sources(self, limit: int = 200) -> list[dict[str, Any]]:
         """Return researched (Wikipedia) pages, newest first."""
         with self.connect() as connection:
