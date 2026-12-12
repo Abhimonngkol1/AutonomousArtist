@@ -95,6 +95,8 @@ def test_page_and_read_endpoints(panel: PanelClient) -> None:
     assert state["energy"] == 100.0
     assert state["backends"]["llm"] == "stub"
     assert state["loop"]["running"] is False
+    assert state["boredom"] == {"levels": {}, "limit": 0.45, "enabled": True}
+    assert state["research_queue"] == []
     actions = {a["name"]: a for a in panel.get("/api/actions")}
     assert actions["experiment"]["allowed"] is True
     assert actions["critique"]["allowed"] is False

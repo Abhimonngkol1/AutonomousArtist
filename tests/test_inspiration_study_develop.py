@@ -313,19 +313,39 @@ def fixed_decision(action: str):
     )
 
 
+def set_behaviour(root: Path, **values: Any) -> None:
+    import yaml
+
+    path = root / "config.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw.setdefault("behaviour", {}).update(values)
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+
+ALL_RULES_OFF = {
+    "max_repeats": 0,
+    "max_unreviewed_drafts": 0,
+    "max_unstudied_sources": 0,
+    "reflect_min_new_events": 0,
+    "boredom_decay": 0,
+}
+
+
 def test_repeating_an_action_three_times_nudges_the_artist_away(studio_root: Path) -> None:
-    llm = ScriptedLLM({"decision": fixed_decision("reflect")})
+    set_behaviour(studio_root, max_unreviewed_drafts=0)
+    llm = ScriptedLLM({"decision": fixed_decision("experiment")})
     scheduler = make_scheduler(studio_root, llm)
     for _ in range(3):
         scheduler.run_tick()
+    assert [e["action"] for e in scheduler.db.last_events(3)] == ["experiment"] * 3
     availability = {a["name"]: a for a in scheduler.action_availability()}
-    assert availability["reflect"]["allowed"] is True
-    assert availability["reflect"]["artist_may_choose"] is False
-    assert "3 times in a row" in availability["reflect"]["nudge"]
+    assert availability["experiment"]["allowed"] is True
+    assert availability["experiment"]["artist_may_choose"] is False
+    assert "3 times in a row" in availability["experiment"]["nudge"]
 
-    scheduler.run_tick()  # the model asks for reflect again
+    scheduler.run_tick()  # the model asks for experiment again
     assert last_event(scheduler)["action"] == "rest"  # not offered; falls back
-    scheduler.run_tick(force_action="reflect")  # you can still run it
+    scheduler.run_tick(force_action="experiment")  # you can still run it
     assert last_event(scheduler)["status"] == "ok"
 
 
@@ -335,6 +355,7 @@ def test_rest_is_never_nudged(studio_root: Path) -> None:
         scheduler.run_tick()
     rest = next(a for a in scheduler.action_availability() if a["name"] == "rest")
     assert rest["artist_may_choose"] is True
+    assert scheduler.boredom().of("rest") == 0.0
 
 
 def test_unreviewed_drafts_block_new_work_until_critiqued(studio_root: Path) -> None:
@@ -361,13 +382,193 @@ def test_unstudied_images_block_more_seeking(studio_root: Path) -> None:
 
 
 def test_behaviour_rules_can_be_turned_off(studio_root: Path) -> None:
-    path = studio_root / "config.yaml"
-    text = path.read_text(encoding="utf-8").replace("max_repeats: 3", "max_repeats: 0")
-    path.write_text(text, encoding="utf-8")
+    set_behaviour(studio_root, **ALL_RULES_OFF)
     scheduler = make_scheduler(studio_root, ScriptedLLM({"decision": fixed_decision("reflect")}))
     for _ in range(4):
         scheduler.run_tick()
     assert [e["action"] for e in scheduler.db.last_events(4)] == ["reflect"] * 4
+    assert scheduler.db.get_state()["mood"] == "curious"
+
+
+# ---------- boredom ----------
+def test_boredom_levels_follow_the_documented_curve() -> None:
+    from studio.boredom import boredom_levels
+
+    def level(history: list[str]) -> float:
+        return boredom_levels(history, 0.85, 10).levels.get("research", 0.0)
+
+    limit = 0.45
+    assert level(["research"]) == pytest.approx(0.19, abs=0.01)
+    assert level(["research"] * 2) == pytest.approx(0.35, abs=0.01) and level(["research"] * 2) < limit
+    assert level(["research"] * 3) == pytest.approx(0.48, abs=0.01) and level(["research"] * 3) > limit
+    # Alternating, seen when choosing (the other action was last): still caught.
+    assert level(["research", "critique"] * 5) == pytest.approx(0.46, abs=0.01) and level(["research", "critique"] * 5) > limit
+    assert level(["research", "a", "b"] * 4) == pytest.approx(0.27, abs=0.01) and level(["research", "a", "b"] * 4) < limit
+    assert level(["research"] + ["experiment"] * 12) == 0.0  # outside the window
+    assert boredom_levels(["research"], 0, 10).levels == {}
+
+
+def test_alternating_repetition_is_caught_by_boredom(studio_root: Path) -> None:
+    """The repeat rule misses research-rest-research-rest; boredom does not."""
+    set_behaviour(studio_root, max_unreviewed_drafts=0)
+    scheduler = make_scheduler(studio_root)
+    for _ in range(5):
+        scheduler.db.set_state("energy", "100")  # isolate boredom from tiredness
+        scheduler.run_tick(force_action="experiment")
+        scheduler.run_tick(force_action="critique")
+    experiment = next(a for a in scheduler.action_availability() if a["name"] == "experiment")
+    assert experiment["artist_may_choose"] is False
+    assert "bored of experiment" in experiment["nudge"]
+    assert scheduler.db.get_state()["mood"].startswith("restless (bored of")
+    decision = scheduler._decision_context(scheduler.allowed_actions())
+    assert decision["boredom"]["experiment"] >= 0.45
+    assert "Repetition makes you bored" in decision["system_prompt"]
+
+
+def test_boredom_costs_energy_and_fresh_actions_restore_it(studio_root: Path) -> None:
+    set_behaviour(studio_root, max_unreviewed_drafts=0, max_repeats=0)
+    scheduler = make_scheduler(studio_root)
+    scheduler.run_tick(force_action="experiment")
+    first = last_event(scheduler)["result"]["boredom"]
+    assert first == {"level": 0.0, "energy_change": 2.0}  # fresh: a bonus
+    scheduler.run_tick(force_action="experiment")
+    second = last_event(scheduler)["result"]["boredom"]
+    assert second["level"] == pytest.approx(0.187, abs=0.01)
+    assert second["energy_change"] == pytest.approx(-0.187 * 10, abs=0.1)
+    scheduler.run_tick(force_action="experiment")
+    third = last_event(scheduler)["result"]["boredom"]
+    assert third["energy_change"] < second["energy_change"] < 0  # it keeps getting worse
+
+
+# ---------- reflection ----------
+def test_reflection_waits_until_something_new_happened(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    scheduler.run_tick(force_action="reflect")
+    reflect = next(a for a in scheduler.action_availability() if a["name"] == "reflect")
+    assert reflect["artist_may_choose"] is False and "since the last reflection" in reflect["nudge"]
+    for _ in range(3):
+        scheduler.run_tick(force_action="experiment")
+        scheduler.run_tick(force_action="rest")  # rest does not count as news
+    reflect = next(a for a in scheduler.action_availability() if a["name"] == "reflect")
+    assert reflect["artist_may_choose"] is True
+
+
+def test_reflection_gets_what_changed_not_its_own_echo(studio_root: Path) -> None:
+    llm = ScriptedLLM()
+    scheduler = make_scheduler(studio_root, llm)
+    scheduler.run_tick(force_action="reflect")
+    scheduler.run_tick(force_action="experiment")
+
+    scheduler.run_tick(force_action="reflect")
+
+    request = [r for r in llm.requests if r.get("task") == "reflection"][-1]
+    data = json.loads(request["user_prompt"])
+    assert [e["action"] for e in data["new_since_last_reflection"]] == ["experiment"]
+    assert data["previous_reflection_do_not_repeat"].startswith("Lately:")
+    stored = {m["text"] for m in scheduler.db.all_memories() if m["metadata"].get("source") in {"reflection", "statement"}}
+    assert not stored & set(data["related_memories"])  # its own words are not fed back
+    result = last_event(scheduler)["result"]
+    assert result["data"]["learned"] and result["data"]["next_intention"]
+    # The stub repeats its statement; an unchanged statement is not saved again.
+    assert result["data"]["statement_kept_because_unchanged"] is True
+    kinds = [e["kind"] for e in scheduler.db.last_diary_entries(10)]
+    assert kinds.count("statement") == 1
+
+
+def test_a_reflection_that_repeats_itself_is_discarded(studio_root: Path) -> None:
+    same = json.dumps({"reflection": "I keep exploring formless composition and visual rhythm."})
+    llm = ScriptedLLM({"reflection": same})
+    scheduler = make_scheduler(studio_root, llm)
+    scheduler.run_tick(force_action="reflect")
+    scheduler.run_tick(force_action="experiment")
+
+    scheduler.run_tick(force_action="reflect")
+
+    event = last_event(scheduler)
+    assert event["status"] == "skipped"
+    retry = [r for r in llm.requests if r.get("task") == "reflection"][-1]
+    assert "repeated the previous one" in retry["user_prompt"]
+    assert [e["kind"] for e in scheduler.db.last_diary_entries(10)].count("reflection") == 1
+
+
+# ---------- research ----------
+class FakeWikipediaHTTP:
+    """Wikipedia search returning fixed pages, recording each summary fetch."""
+
+    def __init__(self, pages: list[tuple[int, str]]):
+        self.pages = pages
+        self.fetched: list[str] = []
+
+    def get_json(self, url: str) -> dict[str, Any]:
+        if "/search/page" in url:
+            return {"pages": [{"id": pid, "title": title} for pid, title in self.pages]}
+        from urllib.parse import unquote
+
+        title = unquote(url.rsplit("/", 1)[-1]).replace("_", " ")
+        self.fetched.append(title)
+        return {"extract": f"About {title}.", "content_urls": {}}
+
+
+def research_scheduler(root: Path, pages: list[tuple[int, str]]):
+    from studio.sources.wikipedia import WikipediaClient
+
+    llm = ScriptedLLM()
+    scheduler = make_scheduler(root, llm)
+    http = FakeWikipediaHTTP(pages)
+    scheduler.wikipedia_client = WikipediaClient(http)
+    return scheduler, http, llm
+
+
+def test_research_skips_pages_it_already_knows(studio_root: Path) -> None:
+    scheduler, http, _ = research_scheduler(studio_root, [(1, "Realism"), (2, "Realism (arts)")])
+    scheduler.run_tick(force_action="research", action_params={"query": "realism"})
+    scheduler.run_tick(force_action="research", action_params={"query": "realism"})
+    assert http.fetched == ["Realism", "Realism (arts)"]
+
+    scheduler.run_tick(force_action="research", action_params={"query": "realism"})
+
+    event = last_event(scheduler)
+    assert event["status"] == "skipped"
+    assert "already researched" in event["result"]["summary"]
+    assert len(http.fetched) == 2  # nothing fetched or saved again
+    assert len(scheduler.db.research_sources()) == 2
+
+
+def test_research_follows_up_its_own_next_topic(studio_root: Path) -> None:
+    from studio.actions.research import read_research_queue
+
+    scheduler, _, llm = research_scheduler(studio_root, [(1, "Sfumato"), (2, "Colour harmony")])
+    scheduler.run_tick(force_action="research", action_params={"query": "sfumato"})
+    assert read_research_queue(scheduler.db) == ["colour harmony"]
+    result = last_event(scheduler)["result"]["data"]
+    assert result["takeaway"] and result["next_topic_queued"] == "colour harmony"
+    request = [r for r in llm.requests if r.get("task") == "research"][-1]
+    assert "already_researched" in request["user_prompt"]
+
+    scheduler.run_tick(force_action="research")  # no query: follow up the queue
+
+    assert last_event(scheduler)["result"]["data"]["query"] == "colour harmony"
+    assert read_research_queue(scheduler.db) == []  # stub suggests it again: not re-queued
+    context = scheduler._decision_context(scheduler.allowed_actions())
+    assert context["research_already_done"] == ["Colour harmony", "Sfumato"]
+
+
+def test_long_research_sentences_fall_back_to_a_queued_topic(studio_root: Path) -> None:
+    from studio.actions.params import ResearchParams, parse_params
+
+    with pytest.raises(Exception):
+        parse_params(ResearchParams, {"query": "New art concepts and visual techniques that can enhance 'Formless Composition' further"})
+    assert parse_params(ResearchParams, {"topic": "sfumato"}) == {"query": "sfumato"}
+
+
+# ---------- memory ----------
+def test_near_duplicate_memories_are_not_stored_twice(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    memory = scheduler._get_memory()
+    memory.add("History of the nude in art reflects the evolution of artistic expression.")
+    memory.add("History of the nude in art: reflects the evolution of artistic expression!")
+    memory.add("Sfumato softens edges with gradual tonal transitions.")
+    assert len(scheduler.db.all_memories()) == 2
 
 
 class _VisionReply:

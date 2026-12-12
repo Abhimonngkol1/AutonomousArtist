@@ -141,6 +141,15 @@ function renderTopStatus() {
   $("topStatus").replaceChildren(...items);
 }
 
+function boredomPills(boredom) {
+  if (!boredom.enabled) return "off";
+  const entries = Object.entries(boredom.levels).filter(([name]) => name !== "rest");
+  if (!entries.length) return "none: everything feels fresh";
+  return entries.map(([name, level]) =>
+    pill(`${name} ${Math.round(level * 100)}%`,
+      level >= boredom.limit ? "bad" : level >= boredom.limit * 0.6 ? "warn" : ""));
+}
+
 function renderState() {
   const s = status;
   const low = s.energy < s.low_energy_threshold;
@@ -152,6 +161,10 @@ function renderState() {
         `${s.energy.toFixed(0)} / 100${low ? " — too tired for heavy work" : ""}`,
         el("div", { class: `meter ${low ? "low" : ""}` }, el("span", { style: `width:${s.energy}%` }))),
       el("dt", { text: "Mood" }), el("dd", { text: s.mood }),
+      el("dt", { text: "Boredom" }),
+      el("dd", {}, boredomPills(s.boredom)),
+      el("dt", { text: "Curious about" }),
+      el("dd", { text: s.research_queue.length ? s.research_queue.join(" · ") : "nothing queued" }),
       el("dt", { text: "Queued next" }),
       el("dd", { text: s.queued_action ? `${s.queued_action.action} ${JSON.stringify(s.queued_action.params)}` : "nothing" }),
       el("dt", { text: "Artworks" }),

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ..db import Database
+from ..textsim import similarity
 
 TOKEN_PATTERN = re.compile(r"[a-z0-9']+", re.IGNORECASE)
 
@@ -34,6 +35,11 @@ class ImageIndex(Protocol):
         """Store an image vector and its provenance."""
 
 
+# Memories sharing this much of their wording with a recent one are not stored again.
+DUPLICATE_SIMILARITY = 0.8
+DUPLICATE_LOOKBACK = 200
+
+
 class StubSemanticMemory:
     """Persistent lexical retrieval backend requiring no model dependencies."""
 
@@ -44,6 +50,9 @@ class StubSemanticMemory:
         normalized = text.strip()
         if not normalized:
             raise ValueError("Memory text must not be empty")
+        recent = self.db.all_memories()[-DUPLICATE_LOOKBACK:]
+        if any(similarity(normalized, item["text"]) >= DUPLICATE_SIMILARITY for item in recent):
+            return  # an almost identical memory already exists
         self.db.add_memory(normalized, metadata)
 
     def search(self, query: str, k: int = 5) -> list[dict[str, Any]]:

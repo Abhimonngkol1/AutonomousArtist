@@ -1,6 +1,7 @@
 """Polite Wikipedia search and article-summary client."""
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
@@ -18,6 +19,18 @@ class ResearchSource:
     license: str = "CC BY-SA 4.0 (Wikipedia; attribution required)"
 
 
+class AlreadyResearchedError(SourceRequestError):
+    """Every search result is a page the studio has already researched."""
+
+    def __init__(self, query: str, titles: list[str]):
+        super().__init__(
+            f"Every Wikipedia result for {query!r} was already researched: "
+            + ", ".join(titles[:5])
+        )
+        self.query = query
+        self.titles = titles
+
+
 class WikipediaClient:
     """Search Wikipedia and fetch a page summary using read-only REST APIs."""
 
@@ -32,7 +45,8 @@ class WikipediaClient:
         self.language = language
         self.host = f"https://{language}.wikipedia.org"
 
-    def search(self, query: str) -> ResearchSource:
+    def search(self, query: str, skip_page_ids: Collection[str] = ()) -> ResearchSource:
+        """Return the best page for ``query`` that is not in ``skip_page_ids``."""
         normalized_query = query.strip()
         if not normalized_query:
             raise ValueError("Wikipedia query must not be empty.")
@@ -44,7 +58,12 @@ class WikipediaClient:
         pages = search_result.get("pages")
         if not isinstance(pages, list) or not pages:
             raise SourceRequestError(f"Wikipedia found no pages for {normalized_query!r}.")
-        page = pages[0]
+        skip = {str(page_id) for page_id in skip_page_ids}
+        fresh = [page for page in pages if isinstance(page, dict) and str(page.get("id")) not in skip]
+        if not fresh:
+            known_titles = [str(page.get("title")) for page in pages if isinstance(page, dict)]
+            raise AlreadyResearchedError(normalized_query, known_titles)
+        page = fresh[0]
         title = page.get("title")
         page_id = page.get("id")
         if not isinstance(title, str) or not isinstance(page_id, (int, str)):

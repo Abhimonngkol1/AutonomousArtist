@@ -369,6 +369,16 @@ class Database:
             ).fetchall()
         return [self._decode_source(row) for row in reversed(rows)]
 
+    def research_sources(self, limit: int = 200) -> list[dict[str, Any]]:
+        """Return researched (Wikipedia) pages, newest first."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                f"SELECT {SOURCE_COLUMNS} FROM sources WHERE provider = 'wikipedia' "
+                "ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [self._decode_source(row) for row in rows]
+
     def unstudied_sources(self, limit: int = 100) -> list[dict[str, Any]]:
         """List locally saved image sources that have no study record."""
         columns = ", ".join(f"sources.{c.strip()}" for c in SOURCE_COLUMNS.split(","))

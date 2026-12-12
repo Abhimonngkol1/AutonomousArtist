@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from pydantic import ValidationError
 
+from ..actions.research import read_research_queue
 from ..backends.llm import StubLLM, create_llm_backend
 from ..cli import collect_doctor_checks, review_pending
 from ..config import load_config
@@ -171,6 +172,14 @@ class StudioApp:
             "caps": caps,
             "artwork_counts": db.artwork_counts(),
             "statement": db.latest_statement(),
+            "boredom": {
+                "levels": dict(
+                    sorted(scheduler.boredom().levels.items(), key=lambda item: -item[1])
+                ),
+                "limit": config.behaviour.boredom_limit,
+                "enabled": bool(config.behaviour.boredom_decay),
+            },
+            "research_queue": read_research_queue(db),
             "backends": {
                 "llm": backends.llm if backends.llm == "stub" else f"{backends.llm} · {backends.llm_model}",
                 "vision": backends.vision if backends.vision == "stub" else f"{backends.vision} · {backends.vision_model}",

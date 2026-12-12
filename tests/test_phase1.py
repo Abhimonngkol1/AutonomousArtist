@@ -127,7 +127,8 @@ def test_reflection_writes_diary_statement_and_memories(studio_root: Path) -> No
     entries = Diary(scheduler.db).recent(5)
     assert [entry["kind"] for entry in entries] == ["reflection", "statement"]
     assert scheduler.db.latest_statement()
-    assert len(scheduler.db.all_memories()) == 2
+    sources = [m["metadata"]["source"] for m in scheduler.db.all_memories()]
+    assert sources == ["reflection", "lesson", "statement"]
 
 
 def test_consolidation_creates_three_to_seven_memories(studio_root: Path) -> None:

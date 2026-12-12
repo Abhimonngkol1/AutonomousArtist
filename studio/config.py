@@ -122,6 +122,14 @@ class BehaviourConfig(BaseModel):
     max_repeats: int = Field(default=3, ge=0, le=20)
     max_unreviewed_drafts: int = Field(default=3, ge=0, le=50)
     max_unstudied_sources: int = Field(default=3, ge=0, le=50)
+    # Reflection waits until this many other things have happened since the last one.
+    reflect_min_new_events: int = Field(default=3, ge=0, le=50)
+    # Boredom (see studio/boredom.py); boredom_decay 0 turns it off.
+    boredom_decay: float = Field(default=0.85, ge=0, lt=1)
+    boredom_window: int = Field(default=10, ge=1, le=50)
+    boredom_limit: float = Field(default=0.45, gt=0, le=1)
+    boredom_energy_penalty: float = Field(default=10.0, ge=0, le=50)
+    fresh_action_bonus: float = Field(default=2.0, ge=0, le=20)
 
 
 class StateConfig(BaseModel):

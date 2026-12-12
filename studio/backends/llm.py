@@ -26,9 +26,19 @@ class StubLLM:
     def generate(self, context: dict[str, Any]) -> str:
         task = context.get("task")
         if task == "reflection":
+            # Reflect on the newest event so successive reflections differ.
+            try:
+                news = json.loads(context.get("user_prompt", "{}").split("\n")[0])
+                events = news.get("new_since_last_reflection") or []
+            except (json.JSONDecodeError, AttributeError):
+                events = []
+            latest = events[-1]["summary"] if events else "a quiet stretch in the studio"
             return json.dumps(
                 {
-                    "reflection": "I am learning to balance curiosity with patient observation.",
+                    "reflection": f"Lately: {latest} I am learning to balance curiosity "
+                    "with patient observation.",
+                    "learned": ["Small changes in one choice at a time are easier to judge."],
+                    "next_intention": "Try a warmer accent against a cool field.",
                     "statement": "I explore quiet forms, restrained palettes, and deliberate variation.",
                 }
             )
@@ -50,6 +60,8 @@ class StubLLM:
                         "The topic describes a visual or historical art concept.",
                         "Artists apply the idea through composition and material choices.",
                     ],
+                    "takeaway": "Apply the idea to one compositional choice at a time.",
+                    "next_topic": "colour harmony",
                 }
             )
         if task == "artwork_plan":

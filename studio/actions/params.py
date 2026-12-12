@@ -58,9 +58,10 @@ class ArtworkParams(ActionParams):
 
 class ResearchParams(ActionParams):
     query: str | None = _text(
-        "a technique, movement, or concept you want to understand, in your own words; "
-        "pick something new rather than a topic you already researched",
-        200,
+        "a short search topic of one to five words naming one specific technique, "
+        "movement, artist, or concept you have not researched yet; leave it out to "
+        "follow up a topic from research_topics_to_explore_next",
+        80,
         "query", "topic", "technique", "concept", "subject", "movement",
     )
 

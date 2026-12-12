@@ -61,6 +61,17 @@ behaviour:
   max_repeats: 3              # an action picked this many times in a row is skipped next
   max_unreviewed_drafts: 3    # this many uncritiqued drafts blocks experiment/develop
   max_unstudied_sources: 3    # this many unstudied images blocks seek_inspiration
+  reflect_min_new_events: 3   # things to do before reflecting again (rest excluded)
+  # Boredom: each recent choice of an action adds boredom that fades by
+  # boredom_decay per tick over boredom_window ticks (0-1 scale). A bored action
+  # costs up to boredom_energy_penalty extra energy, one not done lately gives
+  # fresh_action_bonus energy, and at boredom_limit the artist stops choosing it
+  # (three in a row, or every other tick). boredom_decay: 0 turns boredom off.
+  boredom_decay: 0.85
+  boredom_window: 10
+  boredom_limit: 0.45
+  boredom_energy_penalty: 10
+  fresh_action_bonus: 2
 
 review:
   # A work can be revised this many times along its lineage before
