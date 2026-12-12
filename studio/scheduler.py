@@ -289,7 +289,9 @@ class Scheduler:
         for event in reversed(self.db.last_events(40)):
             if event["action"] not in ONLINE_ACTIONS or event["status"] == "dry_run":
                 continue
-            if "NetworkUnavailableError" not in (event["error"] or ""):
+            error = event["error"] or ""
+            rate_limited = "HTTP 429" in error
+            if "NetworkUnavailableError" not in error and not rate_limited:
                 return None  # the last online attempt connected (or failed otherwise)
             try:
                 failed_at = datetime.fromisoformat(event["ts"])
@@ -298,8 +300,13 @@ class Scheduler:
             waited = (datetime.now(timezone.utc) - failed_at).total_seconds() / 60
             if waited >= retry_minutes:
                 return None
+            problem = (
+                "a site asked the studio to slow down (too many requests)"
+                if rate_limited
+                else "the internet seemed to be down"
+            )
             return (
-                f"the internet seemed to be down {waited:.0f} min ago; work offline and "
+                f"{problem} {waited:.0f} min ago; work offline and "
                 f"try again after {retry_minutes:g} min"
             )
         return None

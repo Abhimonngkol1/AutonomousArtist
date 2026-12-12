@@ -969,3 +969,11 @@ def test_a_covered_topic_redirects_to_a_queued_curiosity(studio_root: Path) -> N
     assert event["result"]["data"]["query"] == "colour harmony"
     assert http.fetched == ["Realism", "Colour harmony"]
     assert read_research_queue(scheduler.db) == []
+
+
+def test_being_rate_limited_also_pauses_online_actions(studio_root: Path) -> None:
+    set_behaviour(studio_root, **ALL_RULES_OFF)
+    scheduler = make_scheduler(studio_root)
+    _log_research(scheduler, "SourceRequestError: Source returned HTTP 429 for https://x", minutes_ago=2)
+    research = next(a for a in scheduler.action_availability() if a["name"] == "research")
+    assert "slow down" in research["nudge"]

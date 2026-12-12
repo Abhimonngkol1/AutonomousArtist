@@ -217,6 +217,7 @@ class ResearchAction(StubAction):
                 "takeaway": result.takeaway,
                 "next_topic_queued": queued,
                 "why_this_page": why,
+                "can_apply_with_my_abilities": result.can_apply_with_my_abilities,
                 "improvement_request": request,
             },
         )
