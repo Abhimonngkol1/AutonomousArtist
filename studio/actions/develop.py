@@ -110,7 +110,7 @@ class DevelopAction(StubAction):
         # The stub renderer paints only the background, so pixels cannot show change.
         measures_pixels = ctx.get("image_backend_name") != "stub"
 
-        def must_differ(plan) -> None:
+        def must_differ(plan, final_attempt: bool = False) -> None:
             changes = plan_changes(parent_plan, plan)
             if changes < MIN_DEVELOP_CHANGES:
                 raise ValueError(

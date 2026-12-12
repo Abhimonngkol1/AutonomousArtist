@@ -7,10 +7,12 @@ from ..actions.base import ActionResult, StubAction
 from ..originality import (
     MIN_SKETCH_NOVELTY,
     own_recent_titles,
+    pick_canvas_colour,
     pick_challenge,
     plan_novelty,
     recent_work_summaries,
     reject_own_title,
+    unused_title,
 )
 from .artwork_generation import compose_artwork_plan, save_artwork
 from .params import CreationParams
@@ -31,10 +33,15 @@ class ExperimentAction(StubAction):
         db = ctx["db"]
         direction = params.get("prompt", "")
         challenge = pick_challenge(db)
+        canvas_colour = pick_canvas_colour(db)
         own_titles = own_recent_titles(db)
         measured: dict[str, Any] = {}
 
-        def must_be_new(plan) -> None:
+        def must_be_new(plan, final_attempt: bool = False):
+            if final_attempt:
+                # The picture matters more than the name: on the last try a reused
+                # title is numbered rather than wasting the whole sketch.
+                plan = plan.model_copy(update={"title": unused_title(plan.title, own_titles)})
             reject_own_title(plan.title, own_titles)
             novelty, nearest = plan_novelty(plan, ctx)
             measured["novelty"] = novelty
@@ -43,8 +50,9 @@ class ExperimentAction(StubAction):
                 raise ValueError(
                     f"this sketch looks too much like your artwork {nearest['id']} "
                     f"'{nearest_title}' (novelty {novelty:.2f}, need {MIN_SKETCH_NOVELTY}); "
-                    "change the background colour, the palette, and where the shapes go"
+                    "change the palette, the shapes, and where they go"
                 )
+            return plan
 
         plan = compose_artwork_plan(
             direction,
@@ -54,6 +62,7 @@ class ExperimentAction(StubAction):
             attempts=SKETCH_ATTEMPTS,
             creative_challenge=challenge,
             recent_own_works=recent_work_summaries(db),
+            canvas_colour=canvas_colour,
         )
         artwork_id, image_path = save_artwork(
             plan,
@@ -77,6 +86,7 @@ class ExperimentAction(StubAction):
                 "title": plan.title,
                 "artist_note": plan.artist_note,
                 "creative_challenge": challenge,
+                "canvas_colour": canvas_colour,
                 "novelty_before_saving": measured.get("novelty"),
                 "image_size": ctx["image_size"],
                 "backend": ctx["image_backend_name"],

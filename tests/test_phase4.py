@@ -1,6 +1,7 @@
 """Acceptance tests for critique, decision, publishing, and the gallery."""
 
 import json
+import math
 import random
 from pathlib import Path
 from typing import Any
@@ -115,6 +116,7 @@ def test_novelty_drops_when_a_near_duplicate_is_added(studio_root: Path, monkeyp
     first = experiment(scheduler)
     plan = scheduler.db.get_artwork(first)["params"]["plan"]
     duplicate = json.dumps({**plan, "title": "The Same Again"})
+    monkeypatch.setattr(experiment_module, "pick_canvas_colour", lambda db: plan["background"])
     scheduler.llm = scheduler.decision.backend = ScriptedPlanLLM(duplicate)
     second = experiment(scheduler)
 
@@ -127,6 +129,31 @@ def test_novelty_drops_when_a_near_duplicate_is_added(studio_root: Path, monkeyp
     assert second_critique["novelty"] < 0.05
     assert second_critique["nearest_artwork_id"] == first
     assert second_critique["scores"]["originality"] < first_critique["scores"]["originality"]
+
+
+def test_assigned_canvas_colour_lets_a_repetitive_model_make_new_work(studio_root: Path) -> None:
+    from studio.originality import _hex_to_rgb
+
+    scheduler = make_scheduler(studio_root)
+    first = experiment(scheduler)
+    plan = scheduler.db.get_artwork(first)["params"]["plan"]
+    backgrounds = [plan["background"]]
+    for number in range(3):
+        # The model keeps sending the same picture under a new title.
+        scheduler.llm = scheduler.decision.backend = ScriptedPlanLLM(
+            json.dumps({**plan, "title": f"Same Picture {number}"})
+        )
+        artwork_id = experiment(scheduler)
+        event = last_event(scheduler)
+        assert event["status"] == "ok", event
+        saved = scheduler.db.get_artwork(artwork_id)["params"]["plan"]
+        assert saved["background"] == event["result"]["data"]["canvas_colour"]
+        nearest = min(
+            math.dist(_hex_to_rgb(saved["background"]), _hex_to_rgb(other))
+            for other in backgrounds
+        )
+        assert nearest > 60
+        backgrounds.append(saved["background"])
 
 
 def test_novelty_score_skips_mismatched_vectors() -> None:
@@ -448,3 +475,20 @@ def test_sixty_offline_ticks_run_the_full_pipeline_without_errors(studio_root: P
     counts = scheduler.db.artwork_counts()
     assert counts.get("published", 0) >= 1
     assert (studio_root / "data" / "gallery" / "index.html").is_file()
+
+
+def test_reused_title_is_numbered_on_the_last_try(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    first = experiment(scheduler)
+    plan = scheduler.db.get_artwork(first)["params"]["plan"]
+    scheduler.llm = scheduler.decision.backend = ScriptedPlanLLM(json.dumps(plan))
+    second = experiment(scheduler)
+    title = scheduler.db.get_artwork(second)["params"]["plan"]["title"]
+    assert title == f"{plan['title']} II"
+
+
+def test_unused_title_counts_up() -> None:
+    from studio.originality import unused_title
+
+    assert unused_title("Dawn", []) == "Dawn"
+    assert unused_title("Dawn", ["dawn", "Dawn II", "Dawn III"]) == "Dawn IV"

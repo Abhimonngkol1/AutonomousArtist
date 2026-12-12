@@ -8,6 +8,7 @@ Three things push against that:
 - before a sketch is saved it is rendered and compared with the studio's past
   work; if it is too close to one of them, the model is told which one and why,
   and asked again;
+- each sketch is given a canvas colour far from recent works' backgrounds;
 - a sketch may not reuse one of the studio's own recent titles.
 """
 
@@ -27,6 +28,7 @@ RECENT_DRAFTS_COMPARED = 5
 RECENT_CHALLENGES_KEY = "recent_challenges"
 CHALLENGE_MEMORY = 8
 OWN_TITLE_LOOKBACK = 30
+CANVAS_COLOUR_LOOKBACK = 10
 
 CREATIVE_CHALLENGES = (
     "Use a dark background and let one bright colour carry the picture.",
@@ -97,6 +99,44 @@ def pick_challenge(db, rng: random.Random | None = None) -> str:
     return challenge
 
 
+def _hex_to_rgb(value: Any) -> tuple[int, int, int] | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lstrip("#")
+    if len(text) == 3:
+        text = "".join(ch * 2 for ch in text)
+    if len(text) != 6:
+        return None
+    try:
+        return tuple(int(text[i : i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
+    except ValueError:
+        return None
+
+
+def pick_canvas_colour(db, rng: random.Random | None = None, candidates: int = 40) -> str:
+    """Choose a background colour far from the backgrounds of recent works.
+
+    The background fills most of a small abstract picture, so a small model that
+    keeps reusing the same canvas colour keeps making near-copies. Assigning a
+    distant colour for each sketch breaks that habit up front.
+    """
+    rng = rng or random.Random()
+    used = [
+        rgb
+        for artwork in db.list_artworks(limit=CANVAS_COLOUR_LOOKBACK)
+        if (rgb := _hex_to_rgb((artwork["params"].get("plan") or {}).get("background")))
+    ]
+    best_colour, best_distance = None, -1.0
+    for _ in range(candidates):
+        colour = tuple(rng.randrange(256) for _ in range(3))
+        distance = min(
+            (math.dist(colour, rgb) for rgb in used), default=float("inf")
+        )
+        if distance > best_distance:
+            best_colour, best_distance = colour, distance
+    return "#{:02x}{:02x}{:02x}".format(*best_colour)
+
+
 def own_recent_titles(db) -> list[str]:
     """Titles of the studio's recent works, newest first."""
     titles = []
@@ -132,6 +172,28 @@ def reject_own_title(title: str, own_titles: list[str]) -> None:
             raise ValueError(
                 f"you already made a work called '{used[:120]}'; give this new work its own title"
             )
+
+
+def unused_title(title: str, own_titles: list[str]) -> str:
+    """Return the title, numbered ("... II", "... III") if the studio already used it."""
+    used = {" ".join(t.casefold().split()) for t in own_titles}
+    if " ".join(title.casefold().split()) not in used:
+        return title
+    for number in range(2, 1000):
+        candidate = f"{title[:90].rstrip()} {_roman(number)}"
+        if " ".join(candidate.casefold().split()) not in used:
+            return candidate
+    return f"{title[:80].rstrip()} {random.randrange(10**6)}"
+
+
+def _roman(number: int) -> str:
+    numerals = ((1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+                (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"))
+    out = ""
+    for value, letters in numerals:
+        while number >= value:
+            out, number = out + letters, number - value
+    return out
 
 
 def ensure_artwork_embeddings(ctx: dict[str, Any], embedder) -> None:

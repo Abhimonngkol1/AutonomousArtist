@@ -107,16 +107,20 @@ def compose_artwork_plan(
     context: dict[str, Any],
     parent_plan: dict[str, Any] | None = None,
     parent_feedback: dict[str, Any] | None = None,
-    extra_check: Callable[[ArtworkPlan], None] | None = None,
+    extra_check: Callable[..., ArtworkPlan | None] | None = None,
     attempts: int = MAX_PLAN_ATTEMPTS,
     creative_challenge: str | None = None,
     recent_own_works: list[dict[str, Any]] | None = None,
+    canvas_colour: str | None = None,
 ) -> ArtworkPlan:
     """Ask the configured LLM for a schema-limited drawing plan.
 
     For a revision, ``parent_plan`` is the earlier drawing and ``parent_feedback``
     its critique; ``extra_check`` may reject a plan (e.g. one that copies the
-    parent), in which case the model is told why and asked again.
+    parent), in which case the model is told why and asked again. It is called
+    as ``extra_check(plan, final_attempt=bool)`` and may return a corrected plan
+    to use instead. A given
+    ``canvas_colour`` replaces whatever background the model chose.
     """
     if not isinstance(direction, str):
         raise ValueError("Artwork prompt must be text.")
@@ -180,6 +184,8 @@ def compose_artwork_plan(
     }
     if creative_challenge:
         request_data["creative_challenge"] = creative_challenge
+    if canvas_colour:
+        request_data["canvas_colour"] = canvas_colour
     if recent_own_works:
         request_data["recent_own_works"] = quote_untrusted_text(
             _redact_living_artist_names(
@@ -211,6 +217,11 @@ def compose_artwork_plan(
             "clearly different from every entry in recent_own_works, with a different "
             "background colour, palette, arrangement, and title."
         )
+    if canvas_colour:
+        system_prompt += (
+            " Your canvas (background) colour is fixed: canvas_colour. Choose shape "
+            "colours that work with it."
+        )
     if parent_plan is not None:
         system_prompt += (
             " This is a REVISION of parent_plan. Keep its core subject, but make clear, "
@@ -221,7 +232,10 @@ def compose_artwork_plan(
         )
 
     last_error = "The model returned an invalid drawing plan."
+    rejections: list[str] = []
     for attempt in range(attempts):
+        if attempt:
+            rejections.append(last_error)
         request = {
             "task": "artwork_plan",
             "artwork_stage": stage,
@@ -245,6 +259,8 @@ def compose_artwork_plan(
             continue
         try:
             plan = ArtworkPlan.model_validate_json(raw_plan)
+            if canvas_colour:
+                plan = plan.model_copy(update={"background": canvas_colour})
             reject_living_artist_names(
                 " ".join(
                     [plan.title, plan.artist_note, plan.composition]
@@ -253,7 +269,7 @@ def compose_artwork_plan(
             )
             reject_borrowed_title(plan.title, [str(study["title"]) for study in studies])
             if extra_check is not None:
-                extra_check(plan)
+                plan = extra_check(plan, final_attempt=attempt == attempts - 1) or plan
             return plan
         except ValidationError as error:
             issues = error.errors(include_input=False)
@@ -264,7 +280,13 @@ def compose_artwork_plan(
             last_error = f"Model drawing plan failed schema validation: {details}"
         except ValueError as error:
             last_error = f"Model drawing plan rejected: {str(error)[:500]}"
-    raise ValueError(last_error)
+    rejections.append(last_error)
+    if len(rejections) == 1:
+        raise ValueError(last_error)
+    raise ValueError(
+        f"All {attempts} drawing plans were rejected: "
+        + " | ".join(f"try {number}: {reason}" for number, reason in enumerate(rejections, 1))
+    )
 
 
 def save_artwork(

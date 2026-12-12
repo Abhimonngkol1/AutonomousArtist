@@ -427,8 +427,12 @@ embedder are re-fingerprinted automatically.)
 for eight sketches, plus a summary of the studio's recent works it must differ
 from. Before a sketch is saved it is rendered and compared with past works and
 recent drafts; if its novelty is below 0.3 the model is told which work it
-resembles and tries again (three attempts). A sketch may not reuse one of the
-studio's recent titles.
+resembles and tries again (three attempts). Each sketch is also given a canvas
+colour far from the backgrounds of recent works, because a small model tends to
+reuse the same background, and the background is most of an abstract picture.
+A sketch may not reuse one of the studio's recent titles; on the last attempt a
+reused title is numbered ("... II") instead of throwing the sketch away. If every
+attempt fails, the event error lists why each try was rejected.
 
 ### Behaviour rules
 
