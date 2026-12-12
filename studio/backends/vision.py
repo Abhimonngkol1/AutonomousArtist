@@ -26,11 +26,29 @@ class VisionNotes(BaseModel):
     what_i_could_learn: str = Field(min_length=1, max_length=1500)
 
 
+# Per-field cap sent to Ollama. Its grammar enforces maxLength, so the JSON always
+# closes inside the token budget instead of being cut off mid-string when a small
+# model rambles (5 fields x 300 chars is roughly 400 tokens).
+OLLAMA_FIELD_MAX_CHARS = 300
+
+
+def ollama_notes_schema() -> dict[str, Any]:
+    """The VisionNotes schema with tight string limits for constrained decoding."""
+    schema = VisionNotes.model_json_schema()
+    for field in schema["properties"].values():
+        field["maxLength"] = min(field.get("maxLength", OLLAMA_FIELD_MAX_CHARS), OLLAMA_FIELD_MAX_CHARS)
+    return schema
+
+
 class VisionBackend(Protocol):
     """Image-analysis interface used by study_artwork."""
 
     def analyze(self, image_path: Path, source: dict[str, Any]) -> VisionNotes:
         """Analyze a saved image and return structured visual notes."""
+
+
+class InvalidVisionReply(ValueError):
+    """The model answered, but not with valid notes JSON."""
 
 
 class StubVision:
@@ -61,6 +79,8 @@ class HTTPVisionBackend:
     """Shared bounded image upload and JSON response handling."""
 
     RETRIES = 1
+    # Extra attempts when the reply arrives but is not valid notes JSON.
+    INVALID_REPLY_RETRIES = 1
     RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
 
     def __init__(
@@ -102,6 +122,20 @@ class HTTPVisionBackend:
         return image_bytes
 
     def _post(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        headers: dict[str, str],
+    ) -> VisionNotes:
+        for attempt in range(self.INVALID_REPLY_RETRIES + 1):
+            try:
+                return self._post_once(url, payload, headers)
+            except InvalidVisionReply:
+                if attempt == self.INVALID_REPLY_RETRIES:
+                    raise
+        raise AssertionError("unreachable")
+
+    def _post_once(
         self,
         url: str,
         payload: dict[str, Any],
@@ -149,7 +183,7 @@ class HTTPVisionBackend:
         try:
             return VisionNotes.model_validate_json(content)
         except ValueError as error:
-            raise ValueError(f"Vision response did not match the notes schema: {error}") from error
+            raise InvalidVisionReply(f"Vision response did not match the notes schema: {error}") from error
 
     @staticmethod
     def _http_error_message(error: urllib.error.HTTPError) -> str:
@@ -197,7 +231,7 @@ class OllamaVision(HTTPVisionBackend):
                 "keep_alive": 0,
                 # A full JSON schema (not just "json") makes Ollama constrain decoding
                 # to exactly these fields; small models otherwise invent their own keys.
-                "format": VisionNotes.model_json_schema(),
+                "format": ollama_notes_schema(),
                 "options": {"num_predict": self.max_output_tokens},
             },
             {},

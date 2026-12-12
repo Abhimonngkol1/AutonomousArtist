@@ -265,6 +265,45 @@ def test_develop_sends_the_critique_and_produces_a_different_image(studio_root: 
     parent_pixels = Image.open(studio_root / parent["path"]).tobytes()
     child_pixels = Image.open(studio_root / child["path"]).tobytes()
     assert parent_pixels != child_pixels
+    assert event["result"]["data"]["visible_change"] >= 0.05
+
+
+def test_develop_rejects_a_revision_that_only_adds_thin_lines(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    scheduler.run_tick(force_action="experiment")
+    parent_plan = scheduler.db.developable_artworks(1)[0]["params"]["plan"]
+    tweak = dict(parent_plan)
+    tweak["operations"] = parent_plan["operations"] + [
+        {"kind": "line", "points": [[100, 100 + 40 * i], [400, 100 + 40 * i]], "width": 1,
+         "fill": "#000000"}
+        for i in range(3)
+    ]
+    llm = ScriptedLLM({"artwork_plan": json.dumps(tweak)})
+    scheduler.llm = scheduler.decision.backend = llm
+
+    scheduler.run_tick(force_action="develop")
+
+    event = last_event(scheduler)
+    assert event["status"] == "error"
+    assert "of the picture changed" in event["error"]
+    retry = [r for r in llm.requests if r.get("task") == "artwork_plan"][1]
+    assert "recolour the background or large shapes" in retry["user_prompt"]
+
+
+def test_own_work_may_not_borrow_a_studied_artworks_title(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    studied = {"title": "Branch Hill Pond, Hampstead"}
+    scheduler.db.recent_studies = lambda limit=3: [{**studied, "notes": {"lessons": ["x"]}}]
+    plan = json.loads(StubLLM().generate({"task": "artwork_plan", "artwork_stage": "sketch"}))
+    borrowed = json.dumps({**plan, "title": "branch hill pond,  hampstead"})
+    llm = ScriptedLLM({"artwork_plan": borrowed})
+    scheduler.llm = scheduler.decision.backend = llm
+
+    scheduler.run_tick(force_action="experiment")
+
+    event = last_event(scheduler)
+    assert event["status"] == "error"
+    assert "copies the studied artwork" in event["error"]
 
 
 # ---------- behaviour nudges ----------
@@ -329,3 +368,65 @@ def test_behaviour_rules_can_be_turned_off(studio_root: Path) -> None:
     for _ in range(4):
         scheduler.run_tick()
     assert [e["action"] for e in scheduler.db.last_events(4)] == ["reflect"] * 4
+
+
+class _VisionReply:
+    def __init__(self, content: str):
+        self._body = json.dumps({"message": {"content": content}}).encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self._body
+
+
+def _vision_image(tmp_path):
+    from PIL import Image
+
+    path = tmp_path / "draft.png"
+    Image.new("RGB", (8, 8), "navy").save(path)
+    return path
+
+
+def test_ollama_vision_caps_every_field_so_json_closes(tmp_path):
+    from unittest.mock import patch
+
+    from studio.backends.vision import OLLAMA_FIELD_MAX_CHARS, OllamaVision
+
+    good = json.dumps({key: "fine" for key in (
+        "composition", "palette", "technique", "mood", "what_i_could_learn")})
+    vision = OllamaVision("http://localhost:11434", "moondream", 5, 10_000, 512)
+    with patch("studio.backends.vision.urllib.request.urlopen",
+               return_value=_VisionReply(good)) as urlopen:
+        vision.analyze(_vision_image(tmp_path), {"title": "t"})
+    schema = json.loads(urlopen.call_args.args[0].data)["format"]
+    assert all(
+        field["maxLength"] == OLLAMA_FIELD_MAX_CHARS for field in schema["properties"].values()
+    )
+
+
+def test_ollama_vision_retries_once_after_a_cut_off_reply(tmp_path):
+    from unittest.mock import patch
+
+    import pytest
+
+    from studio.backends.vision import InvalidVisionReply, OllamaVision
+
+    good = json.dumps({key: "fine" for key in (
+        "composition", "palette", "technique", "mood", "what_i_could_learn")})
+    truncated = '{"composition": "Branch Hill Pond with a long ramb'
+    vision = OllamaVision("http://localhost:11434", "moondream", 5, 10_000, 512)
+    image = _vision_image(tmp_path)
+    with patch("studio.backends.vision.urllib.request.urlopen",
+               side_effect=[_VisionReply(truncated), _VisionReply(good)]) as urlopen:
+        notes = vision.analyze(image, {"title": "t"})
+    assert notes.mood == "fine" and urlopen.call_count == 2
+
+    with patch("studio.backends.vision.urllib.request.urlopen",
+               side_effect=[_VisionReply(truncated), _VisionReply(truncated)]):
+        with pytest.raises(InvalidVisionReply):
+            vision.analyze(image, {"title": "t"})

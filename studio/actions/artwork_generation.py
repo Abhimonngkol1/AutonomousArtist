@@ -84,6 +84,17 @@ def plan_changes(parent: dict[str, Any], plan: ArtworkPlan) -> int:
     return changed
 
 
+def reject_borrowed_title(title: str, studied_titles: list[str]) -> None:
+    """Refuse to name the studio's own work after an artwork it studied."""
+    own = " ".join(title.casefold().split())
+    for studied in studied_titles:
+        if own and own == " ".join(studied.casefold().split()):
+            raise ValueError(
+                f"the title copies the studied artwork '{studied[:120]}'; "
+                "give your own work its own title"
+            )
+
+
 def _study_takeaways(notes: dict[str, Any]) -> dict[str, Any]:
     """Prefer what the artist learned over raw observations, most useful first."""
     takeaways = {key: notes[key] for key in STUDY_TAKEAWAY_KEYS if key in notes}
@@ -223,6 +234,7 @@ def compose_artwork_plan(
                 ),
                 blocklist,
             )
+            reject_borrowed_title(plan.title, [str(study["title"]) for study in studies])
             if extra_check is not None:
                 extra_check(plan)
             return plan

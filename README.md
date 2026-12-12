@@ -191,15 +191,40 @@ API keys in the config.
 
 ## Phase 2: inspiration, study, and research
 
-The Metropolitan Museum of Art client uses its public collection API and saves
-only records with `isPublicDomain: true`; its public-domain image data is CC0.
-The Art Institute of Chicago client filters `is_public_domain: true` and
-builds the image URL from the API's IIIF configuration. Wikipedia research uses
+**Seeking inspiration is a gallery visit.** The artist browses up to eight works
+from a museum's open-access collection, reads their labels (title, artist, date,
+medium), and picks one to three it likes, saying why. Only the chosen images are
+downloaded; the reason is saved with the source and in memory. With no provider
+given, it picks a museum at random:
+
+- `met`: The Metropolitan Museum of Art. Search uses API v1.1 and object
+  records use v1 (the Met retired v1 search). Only `isPublicDomain: true`
+  works are kept; their images are CC0.
+- `cma`: Cleveland Museum of Art Open Access. Only CC0 works with an image on
+  its open-access CDN are kept.
+- `artic`: Art Institute of Chicago. Its API currently answers automated
+  requests with a browser check (HTTP 403), which Studio does not bypass; the
+  action reports this and suggests `met` or `cma`.
+- `local`: your own `data/inspiration/` folder.
+
+The artist chooses from the labels rather than by viewing every candidate,
+because a local vision model takes tens of seconds per image.
+
+**Studying is looking, then reflecting.** The vision model first describes what it
+sees (composition, palette, technique, mood). Then the text model, given those
+observations, the museum label, and why the work was chosen, writes what the
+artist learns: technique, storytelling, emotion, style, one to three lessons, and
+one idea to try. Later drawings use these lessons and ideas, not the raw
+observations. The vision model's JSON is capped at 300 characters per field so it
+cannot be cut off mid-reply, and a malformed reply is retried once.
+
+Wikipedia research uses
 the REST search and page-summary endpoints. Source text is treated as untrusted
 quoted data, instruction-like lines are stripped before summarization, and
 source URL/license attribution is saved locally.
 
 Official API references: [Met collection API](https://metmuseum.github.io/),
+[Cleveland Open Access API](https://openaccess-api.clevelandart.org/),
 [Art Institute API](https://api.artic.edu/docs/),
 [MediaWiki REST reference](https://www.mediawiki.org/wiki/API:REST_API/Reference),
 and [MediaWiki API etiquette](https://www.mediawiki.org/wiki/API:Etiquette).
@@ -220,7 +245,7 @@ and [MediaWiki API etiquette](https://www.mediawiki.org/wiki/API:Etiquette).
 
    ```powershell
    python -m studio tick --once --force-action seek_inspiration --params '{"provider":"met","query":"landscape","count":1}'
-   python -m studio tick --once --force-action seek_inspiration --params '{"provider":"artic","query":"flowers","count":1}'
+   python -m studio tick --once --force-action seek_inspiration --params '{"provider":"cma","query":"flowers","count":2}'
    python -m studio tick --once --force-action research --params '{"query":"color theory"}'
    ```
 
@@ -266,7 +291,7 @@ image similarity.
 1. Run `python -m studio init` and `python -m studio doctor`.
 2. Put one image in `data/inspiration/` and use the local seek/study commands
    above; confirm notes and an embedding were stored using `events` and `memory`.
-3. Run a Met or Art Institute seek and inspect saved provenance with
+3. Run a Met or Cleveland seek and inspect saved provenance with
    `python -m studio sources --last 10`.
 4. Run a Wikipedia research action, then inspect its citation in `sources` and
    the summary in `events`/`memory`.
@@ -290,6 +315,18 @@ python -m studio tick --once --force-action develop --params '{"prompt":"Add a f
 python -m studio status
 python -m studio events --last 5
 ```
+
+**Developing is revising, not copying.** When the artist revises a work, the
+revision request includes the parent's drawing plan and its critique (summary,
+suggestions, weakest areas, scores, and why it was sent back). A revision is
+rejected, and the model is told why and asked again (three attempts), unless it:
+
+- changes or adds at least three drawing operations, and
+- visibly changes at least 5% of the picture's pixels (with the Pillow renderer),
+  so three hairlines on an otherwise identical image do not count.
+
+The result records `changes_from_parent` and `visible_change`. No artwork may
+use the exact title of an artwork the studio has studied.
 
 PNG files are saved under `data/artworks/` and can be opened in Paint, Krita, or
 another image editor. Studio does not automate mouse movement or require a paint
@@ -376,6 +413,21 @@ With the stub image embedder (`image_embeddings.backend: stub`) novelty compares
 8×8 color grids, which only detects near-identical images. Use `open_clip` for a
 meaningful visual similarity. The stub LLM draws the same plan every time, so
 with stubs a second sketch scores novelty ≈ 0 and is sent back for revision.
+
+### Behaviour rules
+
+The artist chooses its own actions, but three rules (the `behaviour` section of
+`config.yaml`) keep it from getting stuck. A rule does not block an action; it
+only stops the artist from choosing it on its own, and the control panel shows
+the reason. You can still run any allowed action by hand. Set a value to `0` to
+turn that rule off.
+
+- `max_repeats` (3): after the same action three times in a row, the artist must
+  do something else. `rest` is exempt.
+- `max_unreviewed_drafts` (3): with three drafts not yet critiqued, it critiques
+  before it experiments or develops more.
+- `max_unstudied_sources` (3): with three saved inspirations not yet studied, it
+  studies before it seeks more.
 
 ### Phase 4 manual checklist
 

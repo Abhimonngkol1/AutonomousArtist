@@ -1,7 +1,10 @@
 """Refine an existing sketch into a new artwork version."""
 
+from io import BytesIO
 from pathlib import Path
 from typing import Any
+
+from PIL import Image, ImageChops
 
 from ..actions.base import ActionResult, StubAction
 from .params import DevelopParams
@@ -10,6 +13,25 @@ from .artwork_generation import compose_artwork_plan, plan_changes, save_artwork
 
 MIN_DEVELOP_CHANGES = 3
 DEVELOP_ATTEMPTS = 3
+# Share of pixels that must visibly change, so a revision is not three thin lines
+# on an otherwise identical picture. A pixel counts as changed when any colour
+# channel moves by more than PIXEL_TOLERANCE (ignores anti-aliasing noise).
+MIN_VISIBLE_CHANGE = 0.05
+PIXEL_TOLERANCE = 24
+
+
+def visible_change(parent_path: Path, image_bytes: bytes) -> float:
+    """Return the fraction of pixels that differ visibly between two images."""
+    with Image.open(BytesIO(image_bytes)) as new_image:
+        new_rgb = new_image.convert("RGB")
+    with Image.open(parent_path) as parent_image:
+        parent_rgb = parent_image.convert("RGB")
+    if parent_rgb.size != new_rgb.size:
+        parent_rgb = parent_rgb.resize(new_rgb.size)
+    red, green, blue = ImageChops.difference(parent_rgb, new_rgb).split()
+    strongest = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    changed = strongest.point(lambda value: 255 if value > PIXEL_TOLERANCE else 0)
+    return changed.histogram()[255] / (new_rgb.width * new_rgb.height)
 
 
 def parent_feedback(parent: dict[str, Any]) -> dict[str, Any] | None:
@@ -81,12 +103,25 @@ class DevelopAction(StubAction):
         direction = params.get("prompt", "")
         feedback = parent_feedback(parent)
 
+        # The stub renderer paints only the background, so pixels cannot show change.
+        measures_pixels = ctx.get("image_backend_name") != "stub"
+
         def must_differ(plan) -> None:
             changes = plan_changes(parent_plan, plan)
             if changes < MIN_DEVELOP_CHANGES:
                 raise ValueError(
                     f"the revision changes only {changes} operation(s) from the parent; "
                     f"change or add at least {MIN_DEVELOP_CHANGES} so the improvement is visible"
+                )
+            if not measures_pixels:
+                return
+            rendered = ctx["get_image_backend"]().render(plan, size=ctx["image_size"])
+            changed = visible_change(parent_path, rendered)
+            if changed < MIN_VISIBLE_CHANGE:
+                raise ValueError(
+                    f"only {changed:.1%} of the picture changed; a revision must visibly change "
+                    f"at least {MIN_VISIBLE_CHANGE:.0%}: recolour the background or large "
+                    "shapes, add or move big filled shapes, not just thin lines"
                 )
 
         plan = compose_artwork_plan(
@@ -99,6 +134,14 @@ class DevelopAction(StubAction):
             attempts=DEVELOP_ATTEMPTS,
         )
         changes = plan_changes(parent_plan, plan)
+        changed_share = (
+            visible_change(
+                parent_path,
+                ctx["get_image_backend"]().render(plan, size=ctx["image_size"]),
+            )
+            if measures_pixels
+            else None
+        )
         artwork_id, image_path = save_artwork(
             plan,
             direction.strip() or f"Refinement of artwork {parent['id']}",
@@ -124,6 +167,7 @@ class DevelopAction(StubAction):
                 "parent_id": int(parent["id"]),
                 "parent_archived_as_revised": superseded,
                 "changes_from_parent": changes,
+                "visible_change": None if changed_share is None else round(changed_share, 3),
                 "addressed_feedback": feedback,
                 "stage": "developed",
                 "title": plan.title,

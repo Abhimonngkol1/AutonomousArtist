@@ -103,7 +103,17 @@ class StubLLM:
                         },
                     ]
                 )
-                # Each revision also adds a few new marks, like a real model would.
+                # Each revision repaints the sky in a new colour (a large, visible
+                # change) and adds a few new marks, like a real model would.
+                horizon = self._random.randint(220, 380)
+                operations.insert(
+                    0,
+                    {
+                        "kind": "rectangle",
+                        "points": [[0, 0], [1000, horizon]],
+                        "fill": "#%06X" % self._random.randint(0, 0xFFFFFF),
+                    },
+                )
                 for _ in range(3):
                     x = self._random.randint(40, 900)
                     y = self._random.randint(380, 900)
