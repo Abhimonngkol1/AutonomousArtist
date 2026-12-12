@@ -21,3 +21,24 @@ def similarity(first: str, second: str) -> float:
     if not a or not b:
         return 0.0
     return len(a & b) / len(a | b)
+
+
+SUFFIXES = (
+    "istically", "istic", "ations", "ation", "ively", "ive", "ings", "ing",
+    "ists", "ist", "ical", "ic", "ness", "ers", "er", "ed", "es", "s",
+)
+
+
+def stem(word: str) -> str:
+    """Crude suffix stripping: 'artistic' and 'arts' -> 'art', 'rhythmic' -> 'rhythm'."""
+    for suffix in SUFFIXES:
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            return word[: -len(suffix)]
+    return word
+
+
+def shares_a_stem(first: str, second: str) -> bool:
+    """True when the two texts share a content word, ignoring endings."""
+    a = {stem(word)[:6] for word in content_words(first)}
+    b = {stem(word)[:6] for word in content_words(second)}
+    return bool(a & b)

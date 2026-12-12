@@ -153,6 +153,8 @@ class StubLLM:
                     "operations": operations,
                 }
             )
+        if task == "research_pick":
+            return json.dumps({"index": 0, "why": "It is directly about the topic."})
         if task == "inspiration_pick":
             return json.dumps(
                 {

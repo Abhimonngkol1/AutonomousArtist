@@ -33,7 +33,7 @@ from studio.sources.http import PublicAPIClient, SourceRequestError
 from studio.sources.met import ArtworkSource, MET_LICENSE, MetClient
 from studio.sources.research import summarize_research
 from studio.sources.service import InspirationService
-from studio.sources.wikipedia import WikipediaClient, ResearchSource
+from studio.sources.wikipedia import ResearchSource, SearchCandidate, WikipediaClient
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -717,7 +717,20 @@ def test_research_action_saves_summary_and_wikipedia_provenance(
         extract="Color theory describes visual effects of color.",
     )
     wiki = Mock()
-    wiki.search.return_value = source
+    wiki.candidates.return_value = [
+        SearchCandidate(page_id="777", title="Color theory", description="Visual arts concept")
+    ]
+    wiki.fetch.return_value = source
+
+    def generate(prompt):
+        if prompt["task"] == "research_pick":
+            return json.dumps({"index": 0, "why": "About the topic."})
+        return json.dumps(
+            {
+                "summary": "Color theory describes how colors interact.",
+                "key_points": ["Colors interact visually."],
+            }
+        )
 
     result = get_actions()["research"].run(
         {"query": "color theory"},
@@ -725,12 +738,7 @@ def test_research_action_saves_summary_and_wikipedia_provenance(
             "db": db,
             "memory": memory,
             "get_wikipedia_client": lambda: wiki,
-            "generate_llm": lambda _prompt: json.dumps(
-                {
-                    "summary": "Color theory describes how colors interact.",
-                    "key_points": ["Colors interact visually."],
-                }
-            ),
+            "generate_llm": generate,
         },
     )
 

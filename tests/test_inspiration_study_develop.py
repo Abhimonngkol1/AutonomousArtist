@@ -631,3 +631,70 @@ def test_ollama_vision_retries_once_after_a_cut_off_reply(tmp_path):
                side_effect=[_VisionReply(truncated), _VisionReply(truncated)]):
         with pytest.raises(InvalidVisionReply):
             vision.analyze(image, {"title": "t"})
+
+
+# ---------- research picks a relevant page ----------
+LIVE_RESULTS = [  # what Wikipedia really returned for "Artistic collaboration"
+    (11538573, "Rosie Huntington-Whiteley", "British model (born 1987)"),
+    (303330, "Collaboration", "Act of working together"),
+    (1219947, "Sally Taylor (musician)", "American singer-songwriter (born 1974)"),
+]
+
+
+class DescribedWikipediaHTTP(FakeWikipediaHTTP):
+    def __init__(self, pages):
+        super().__init__([(pid, title) for pid, title, _ in pages])
+        self.descriptions = {pid: d for pid, _, d in pages}
+
+    def get_json(self, url: str) -> dict[str, Any]:
+        result = super().get_json(url)
+        for page in result.get("pages", []):
+            page["description"] = self.descriptions[page["id"]]
+        return result
+
+
+def described_scheduler(root: Path, pick):
+    from studio.sources.wikipedia import WikipediaClient
+
+    llm = ScriptedLLM({"research_pick": pick})
+    scheduler = make_scheduler(root, llm)
+    http = DescribedWikipediaHTTP(LIVE_RESULTS)
+    scheduler.wikipedia_client = WikipediaClient(http)
+    return scheduler, http, llm
+
+
+def test_the_artist_picks_the_page_that_is_about_the_topic(studio_root: Path) -> None:
+    pick = json.dumps({"index": 1, "why": "Collaboration is the actual concept."})
+    scheduler, http, llm = described_scheduler(studio_root, pick)
+
+    scheduler.run_tick(force_action="research", action_params={"query": "Artistic collaboration"})
+
+    assert http.fetched == ["Collaboration"]
+    request = next(r for r in llm.requests if r.get("task") == "research_pick")
+    listing = json.loads(request["user_prompt"])["results"]
+    assert listing[0]["description"] == "British model (born 1987)"
+    assert request["response_schema"]["properties"]["index"]["enum"] == [-1, 0, 1, 2]
+    assert last_event(scheduler)["result"]["data"]["why_this_page"]
+
+
+def test_an_off_topic_pick_is_refused(studio_root: Path) -> None:
+    pick = json.dumps({"index": 0, "why": "Famous."})  # the model picked the fashion model
+    scheduler, http, _ = described_scheduler(studio_root, pick)
+
+    scheduler.run_tick(force_action="research", action_params={"query": "Artistic collaboration"})
+
+    event = last_event(scheduler)
+    assert event["status"] == "skipped"
+    assert "does not mention the topic" in event["result"]["summary"]
+    assert http.fetched == [] and scheduler.db.research_sources() == []
+
+
+def test_no_relevant_page_means_no_research_is_saved(studio_root: Path) -> None:
+    pick = json.dumps({"index": -1, "why": "These are companies and games, not art."})
+    scheduler, http, _ = described_scheduler(studio_root, pick)
+
+    scheduler.run_tick(force_action="research", action_params={"query": "Visual rhythm"})
+
+    event = last_event(scheduler)
+    assert event["status"] == "skipped" and "Nothing useful" in event["result"]["summary"]
+    assert http.fetched == [] and scheduler.db.all_memories() == []
