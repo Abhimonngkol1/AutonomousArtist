@@ -459,6 +459,15 @@ class Database:
             ).fetchone()
         return dict(row) if row else None
 
+    def finish_book(self, book_id: int) -> None:
+        """Mark a book read to the end (e.g. when its text turned out shorter)."""
+        with self.connect() as connection:
+            connection.execute(
+                "UPDATE books SET next_section = sections, finished_at = COALESCE(finished_at, ?) "
+                "WHERE id = ?",
+                (utc_now(), book_id),
+            )
+
     def advance_book(self, book_id: int) -> None:
         """Mark one more section read; record when the book is finished."""
         with self.connect() as connection:

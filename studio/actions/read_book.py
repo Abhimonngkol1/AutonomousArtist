@@ -58,11 +58,17 @@ class ReadBookAction(StubAction):
 
     def run(self, params: dict[str, Any], ctx: dict[str, Any]) -> ActionResult:
         db: Database = ctx["db"]
-        book = db.current_book()
-        if book is None:
-            return ActionResult(status="skipped", summary="No unread book in the library.")
-        index = book["next_section"]
-        text = read_section(ctx["project_root"], book, index)
+        # A book whose text ends before its recorded length is finished, not broken:
+        # close it and go on to the next one.
+        while True:
+            book = db.current_book()
+            if book is None:
+                return ActionResult(status="skipped", summary="No unread book in the library.")
+            index = book["next_section"]
+            text = read_section(ctx["project_root"], book, index)
+            if text is not None:
+                break
+            db.finish_book(int(book["id"]))
         part = f"part {index + 1} of {book['sections']}"
         response = ctx["generate_llm"](
             {

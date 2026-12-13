@@ -43,6 +43,11 @@ _START = re.compile(r"\*\*\*\s*START OF (THE|THIS) PROJECT GUTENBERG EBOOK[^*]*\
 _END = re.compile(r"\*\*\*\s*END OF (THE|THIS) PROJECT GUTENBERG EBOOK", re.I)
 
 
+def normalize_newlines(text: str) -> str:
+    """Plain \\n line breaks, also repairing files saved with doubled \\r on Windows."""
+    return text.replace("\r\r\n", "\n").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def strip_gutenberg_boilerplate(text: str) -> str:
     """Keep only the book itself, without Project Gutenberg's header and licence."""
     start = _START.search(text)
@@ -101,7 +106,7 @@ def add_book_text(
 ) -> tuple[dict[str, Any], bool]:
     """Save a book's text to the library; returns (book, newly added)."""
     title = title.strip()[:200] or "Untitled book"
-    body = strip_gutenberg_boilerplate(text)
+    body = strip_gutenberg_boilerplate(normalize_newlines(text))
     sections = split_sections(body)
     if not sections:
         raise ValueError(f"'{title}' has no readable text.")
@@ -110,7 +115,8 @@ def add_book_text(
     relative = (LIBRARY_DIR / f"{_slug(title)}.txt").as_posix()
     destination = Path(project_root).resolve() / relative
     if not destination.exists():
-        destination.write_text(body, encoding="utf-8")
+        # newline="\n": on Windows, text mode would otherwise add a \r to every line.
+        destination.write_text(body, encoding="utf-8", newline="\n")
     book_id, inserted = db.add_book(
         title, author.strip()[:200], url, license_name, relative, len(sections)
     )
@@ -152,16 +158,22 @@ def download_gutenberg(
     )
 
 
-def read_section(project_root: Path, book: dict[str, Any], index: int) -> str:
-    """The text of one section of a stored book."""
+def book_sections(project_root: Path, book: dict[str, Any]) -> list[str]:
+    """All sections of a stored book, split the same way as when it was added."""
     path = (Path(project_root).resolve() / book["local_path"]).resolve()
     library = (Path(project_root).resolve() / LIBRARY_DIR).resolve()
     if library not in path.parents:
         raise ValueError("Book file is outside the library folder.")
-    sections = split_sections(path.read_text(encoding="utf-8"))
-    if not 0 <= index < len(sections):
-        raise ValueError(f"'{book['title']}' has no section {index + 1}.")
-    return sections[index]
+    # Read bytes, not text: text mode would turn a doubled \r into an extra blank line.
+    return split_sections(normalize_newlines(path.read_bytes().decode("utf-8", errors="replace")))
+
+
+def read_section(project_root: Path, book: dict[str, Any], index: int) -> str | None:
+    """The text of one section of a stored book, or None past its end."""
+    sections = book_sections(project_root, book)
+    if index < 0:
+        raise ValueError("Section numbers start at 1.")
+    return sections[index] if index < len(sections) else None
 
 
 def reading_status(db: Database) -> dict[str, Any] | None:

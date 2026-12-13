@@ -172,3 +172,31 @@ def test_book_text_reaches_the_model_only_as_quoted_data(studio_root: Path) -> N
     payload = json.loads(request["user_prompt"])
     assert payload["quoted_section"].startswith("BEGIN UNTRUSTED SOURCE DATA")
     assert "Notan" in payload["quoted_section"]
+
+
+def test_windows_line_endings_keep_the_section_count(studio_root: Path) -> None:
+    from studio.library import book_sections
+
+    db = make_scheduler(studio_root).db
+    windows_text = BOOK.replace("\n", "\r\n")
+    book, _ = add_book_text(db, studio_root, windows_text, "Composition")
+    assert len(book_sections(studio_root, book)) == book["sections"]
+    # A file saved by the old code, with a doubled \r on every line, reads the same.
+    path = studio_root / book["local_path"]
+    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\r\n"))
+    assert len(book_sections(studio_root, book)) == book["sections"]
+
+
+def test_a_book_shorter_than_recorded_is_finished_not_an_error(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    first, _ = add_book_text(scheduler.db, studio_root, PARAGRAPH * 3, "Short Book")
+    add_book_text(scheduler.db, studio_root, PARAGRAPH * 3, "Second Book")
+    with scheduler.db.connect() as connection:  # recorded as longer than its text
+        connection.execute("UPDATE books SET sections = 5, next_section = 1 WHERE id = ?", (first["id"],))
+
+    scheduler.run_tick(force_action="read_book")
+
+    event = last_event(scheduler, "read_book")
+    assert event["status"] == "ok", event["error"]
+    assert event["result"]["data"]["book"] == "Second Book"
+    assert scheduler.db.list_books()[0]["finished_at"] is not None
