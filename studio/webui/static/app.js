@@ -351,6 +351,8 @@ function artCard(art) {
     el("div", { class: "title", text: art.title }),
     el("div", { class: "row" }, el("span", { class: "muted", text: `#${art.id}` }), pill(art.stage, ""), pill(art.status)),
     art.artist_note && el("div", { class: "muted small", text: art.artist_note }),
+    art.sketch_url && el("div", { class: "lineage" }, "Artist's sketch:",
+      el("img", { src: art.sketch_url, title: "The artist's own sketch, before painting", alt: "sketch", onclick: () => showImage(art.sketch_url) })),
     scoreRows(art.critique),
     art.critique && art.critique.summary && el("div", { class: "small", text: art.critique.summary }),
     art.decision && el("div", { class: "small" }, el("strong", { text: `Decided: ${art.decision.choice}. ` }), art.decision.reasoning),
@@ -360,6 +362,7 @@ function artCard(art) {
       art.prompt && el("div", { class: "small", text: `Prompt: ${art.prompt}` }),
       art.composition && el("div", { class: "small", text: `Composition: ${art.composition}` })),
   );
+  body.append(ratingRow(art));
   if (art.status === "pending") {
     body.append(el("div", { class: "row" },
       el("button", { class: "primary", onclick: () => guarded(async () => {
@@ -372,6 +375,24 @@ function artCard(art) {
   }
   card.append(body);
   return card;
+}
+
+function ratingRow(art) {
+  const comment = el("input", { type: "text", placeholder: "Why? (optional, the artist reads this)", maxlength: "500" });
+  comment.value = art.caretaker_comment || "";
+  const send = (rating) => guarded(async () => {
+    await api.post(`/api/artworks/${art.id}/rate`, { rating, comment: comment.value });
+    banner(rating === "clear" ? "Rating cleared." : "Thanks - the artist will see your opinion.");
+    loadArtworks();
+  });
+  const mine = art.caretaker_rating === 1 ? "You liked this." : art.caretaker_rating === -1 ? "You didn't like this." : "";
+  return el("div", { class: "rating" },
+    el("div", { class: "row" },
+      el("button", { class: art.caretaker_rating === 1 ? "primary" : "", title: "I like this", onclick: () => send("up") }, "\u{1F44D}"),
+      el("button", { class: art.caretaker_rating === -1 ? "primary" : "", title: "I don't like this", onclick: () => send("down") }, "\u{1F44E}"),
+      art.caretaker_rating != null && el("button", { onclick: () => send("clear") }, "Clear"),
+      mine && el("span", { class: "muted small", text: mine })),
+    comment);
 }
 
 async function loadArtworks() {

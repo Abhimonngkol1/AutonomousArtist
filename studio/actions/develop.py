@@ -5,8 +5,10 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageChops
+from pydantic import ValidationError
 
 from ..actions.base import ActionResult, StubAction
+from ..backends.imagegen import ArtworkPlan
 from .params import DevelopParams
 from ..state import StudioState
 from .artwork_generation import compose_artwork_plan, plan_changes, save_artwork
@@ -20,12 +22,13 @@ MIN_VISIBLE_CHANGE = 0.05
 PIXEL_TOLERANCE = 24
 
 
-def visible_change(parent_path: Path, image_bytes: bytes) -> float:
+def visible_change(parent_image: Path | bytes, image_bytes: bytes) -> float:
     """Return the fraction of pixels that differ visibly between two images."""
     with Image.open(BytesIO(image_bytes)) as new_image:
         new_rgb = new_image.convert("RGB")
-    with Image.open(parent_path) as parent_image:
-        parent_rgb = parent_image.convert("RGB")
+    source = BytesIO(parent_image) if isinstance(parent_image, bytes) else parent_image
+    with Image.open(source) as parent_file:
+        parent_rgb = parent_file.convert("RGB")
     if parent_rgb.size != new_rgb.size:
         parent_rgb = parent_rgb.resize(new_rgb.size)
     red, green, blue = ImageChops.difference(parent_rgb, new_rgb).split()
@@ -45,6 +48,7 @@ def parent_feedback(parent: dict[str, Any]) -> dict[str, Any] | None:
     return {
         "critique_summary": critique.get("summary"),
         "suggestions": critique.get("suggestions"),
+        "a_viewer_did_not_see": critique.get("intent_gap") or None,
         "weakest_areas": weakest,
         "scores": scores,
         "why_it_was_sent_back": decision.get("reasoning"),
@@ -110,6 +114,16 @@ class DevelopAction(StubAction):
         # The stub renderer paints only the background, so pixels cannot show change.
         measures_pixels = ctx.get("image_backend_name") != "stub"
 
+        # Compare sketches with sketches: with the diffusion painter the saved
+        # parent is a painting, but the checks render plans with the fast sketcher.
+        sketcher = ctx["get_sketch_renderer"]()
+        try:
+            parent_sketch: Path | bytes = sketcher.render(
+                ArtworkPlan.model_validate(parent_plan), size=ctx["image_size"]
+            )
+        except (ValidationError, ValueError):
+            parent_sketch = parent_path
+
         def must_differ(plan, final_attempt: bool = False) -> None:
             changes = plan_changes(parent_plan, plan)
             if changes < MIN_DEVELOP_CHANGES:
@@ -119,8 +133,8 @@ class DevelopAction(StubAction):
                 )
             if not measures_pixels:
                 return
-            rendered = ctx["get_image_backend"]().render(plan, size=ctx["image_size"])
-            changed = visible_change(parent_path, rendered)
+            rendered = sketcher.render(plan, size=ctx["image_size"])
+            changed = visible_change(parent_sketch, rendered)
             if changed < MIN_VISIBLE_CHANGE:
                 raise ValueError(
                     f"only {changed:.1%} of the picture changed; a revision must visibly change "
@@ -139,10 +153,7 @@ class DevelopAction(StubAction):
         )
         changes = plan_changes(parent_plan, plan)
         changed_share = (
-            visible_change(
-                parent_path,
-                ctx["get_image_backend"]().render(plan, size=ctx["image_size"]),
-            )
+            visible_change(parent_sketch, sketcher.render(plan, size=ctx["image_size"]))
             if measures_pixels
             else None
         )

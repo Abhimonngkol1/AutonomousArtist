@@ -12,6 +12,7 @@ from typing import Any, Callable
 from PIL import Image
 from pydantic import ValidationError
 
+from ..caretaker import caretaker_taste
 from ..backends.imagegen import ArtworkPlan, DrawingOperation
 from ..safety import quote_untrusted_text, sanitize_untrusted_text
 
@@ -207,6 +208,9 @@ def compose_artwork_plan(
         request_data["creative_challenge"] = creative_challenge
     if canvas_colour:
         request_data["canvas_colour"] = canvas_colour
+    taste = caretaker_taste(db)
+    if taste:
+        request_data["my_caretakers_taste"] = taste
     if recent_own_works:
         request_data["recent_own_works"] = quote_untrusted_text(
             _redact_living_artist_names(
@@ -255,6 +259,11 @@ def compose_artwork_plan(
             " Your canvas (background) colour is fixed: canvas_colour; a background "
             "gradient starts from it. Choose shape "
             "colours that work with it."
+        )
+    if taste:
+        system_prompt += (
+            " my_caretakers_taste lists works your caretaker liked or did not like, and "
+            "why; learn from what they respond to, but do not copy those works."
         )
     if parent_plan is not None:
         system_prompt += (
@@ -377,20 +386,28 @@ def save_artwork(
             image_file.flush()
             os.fsync(image_file.fileno())
         os.replace(temporary_path, image_path)
+        params = {"plan": plan.model_dump(mode="json"), "backend": context["image_backend_name"]}
+        sketch_path = None
+        if context["image_backend_name"] == "diffusers" and "get_sketch_renderer" in context:
+            # Keep the artist's own sketch beside the painting made over it.
+            sketch_path = artwork_dir / f"{artwork_id}-sketch.png"
+            sketch_path.write_bytes(
+                context["get_sketch_renderer"]().render(plan, size=context["image_size"])
+            )
+            params["sketch_path"] = sketch_path.relative_to(project_root).as_posix()
         try:
             database_id = context["db"].add_artwork(
                 parent_id=parent_id,
                 path=image_path.relative_to(project_root).as_posix(),
                 prompt=prompt,
-                params={
-                    "plan": plan.model_dump(mode="json"),
-                    "backend": context["image_backend_name"],
-                },
+                params=params,
                 stage=stage,
                 status="draft",
             )
         except Exception:
             image_path.unlink(missing_ok=True)
+            if sketch_path is not None:
+                sketch_path.unlink(missing_ok=True)
             raise
     finally:
         temporary_path.unlink(missing_ok=True)

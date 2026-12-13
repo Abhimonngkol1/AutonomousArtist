@@ -229,6 +229,8 @@ class StubLLM:
                     },
                     "summary": "Balanced shapes with a calm palette; the forms read clearly.",
                     "suggestions": "Vary the scale of the main forms to add tension.",
+                    "matches_intent": "partly",
+                    "intent_gap": "The intended light source does not read as light.",
                 }
             )
         if task == "artwork_decision":

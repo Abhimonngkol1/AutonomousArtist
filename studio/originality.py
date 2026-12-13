@@ -260,7 +260,7 @@ def plan_novelty(plan: ArtworkPlan, ctx: dict[str, Any]) -> tuple[float, dict[st
             prior.append((int(draft["id"]), embedder.embed(image_path)))
     if not prior:
         return 1.0, None
-    image_bytes = ctx["get_image_backend"]().render(plan, size=ctx["image_size"])
+    image_bytes = ctx["get_sketch_renderer"]().render(plan, size=ctx["image_size"])
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "candidate.png"
         path.write_bytes(image_bytes)

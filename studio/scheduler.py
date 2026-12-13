@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from .actions import get_actions
 from .actions.base import ActionResult, StubAction
-from .backends.imagegen import ImageBackend, create_image_backend
+from .backends.imagegen import ImageBackend, create_image_backend, create_sketch_renderer
 from .backends.llm import LLMBackend, StubLLM
 from .backends.image_embedding import ImageEmbedder, create_image_embedder
 from .backends.vision import VisionBackend, VisionNotes, create_vision_backend
@@ -114,8 +114,14 @@ class Scheduler:
     def _get_image_backend(self) -> ImageBackend:
         """Create the configured image renderer on its first use."""
         if self.image_backend is None:
-            self.image_backend = create_image_backend(self.config.backends.image)
+            self.image_backend = create_image_backend(
+                self.config.backends.image, self.config.backends.diffusion
+            )
         return self.image_backend
+
+    def _get_sketch_renderer(self) -> ImageBackend:
+        """The fast Pillow renderer used to check plans before the final painting."""
+        return create_sketch_renderer(self.config.backends.image)
 
     def _analyze_image(
         self,
@@ -636,6 +642,7 @@ class Scheduler:
                         "get_wikipedia_client": self._get_wikipedia_client,
                         "store_image_embedding": self._store_image_embedding,
                         "get_image_backend": self._get_image_backend,
+                        "get_sketch_renderer": self._get_sketch_renderer,
                         "image_backend_name": self.config.backends.image,
                         "image_size": self.config.backends.image_size,
                         "max_artwork_bytes": int(

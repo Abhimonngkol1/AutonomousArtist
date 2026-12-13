@@ -224,6 +224,7 @@ def test_disk_limit_prevents_artifact_and_artwork_row(studio_root: Path) -> None
         "db": scheduler.db,
         "project_root": studio_root,
         "get_image_backend": scheduler._get_image_backend,
+        "get_sketch_renderer": scheduler._get_sketch_renderer,
         "image_size": 512,
         "max_artwork_bytes": 15 * 1024 * 1024,
         "max_disk_bytes": data_size + 1,

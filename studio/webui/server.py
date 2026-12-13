@@ -147,7 +147,10 @@ class StudioApp:
             "composition": plan.get("composition", ""),
             "prompt": artwork.get("prompt") or "",
             "image_url": self.file_url(artwork["path"]),
+            "sketch_url": self.file_url((artwork.get("params") or {}).get("sketch_path")),
             "critique": artwork.get("critique"),
+            "caretaker_rating": artwork.get("caretaker_rating"),
+            "caretaker_comment": artwork.get("caretaker_comment"),
             "decision": artwork.get("decision"),
             "publication": artwork.get("publication"),
             "lineage": [
@@ -251,6 +254,20 @@ class StudioApp:
         db = self._scheduler().db
         db.answer_request(request_id, status, reply)
         return db.get_request(request_id) or {}
+
+    def rate(self, artwork_id: int, body: dict[str, Any]) -> dict[str, Any]:
+        ratings = {"up": 1, "down": -1, "clear": None}
+        rating = body.get("rating")
+        comment = body.get("comment", "")
+        if rating not in ratings or not isinstance(comment, str):
+            raise ValueError("Send rating as up, down or clear, and comment as text.")
+        if len(comment) > 500:
+            raise ValueError("Keep the comment under 500 characters.")
+        db = self._scheduler().db
+        if db.get_artwork(artwork_id) is None:
+            raise ValueError(f"There is no artwork #{artwork_id}.")
+        db.rate_artwork(artwork_id, ratings[rating], comment)
+        return {"rating": rating}
 
     def memory(self, query: str, k: int) -> list[dict[str, Any]]:
         if not query.strip():
@@ -502,6 +519,9 @@ class Handler(BaseHTTPRequestHandler):
         elif match := re.fullmatch(r"/api/artworks/(\d+)/(approve|reject)", path):
             artwork_id, verb = int(match.group(1)), match.group(2)
             self._dispatch(lambda: app.review(artwork_id, verb == "approve"))
+        elif match := re.fullmatch(r"/api/artworks/(\d+)/rate", path):
+            artwork_id = int(match.group(1))
+            self._dispatch(lambda: app.rate(artwork_id, body))
         elif match := re.fullmatch(r"/api/requests/(\d+)", path):
             request_id = int(match.group(1))
             self._dispatch(lambda: app.answer_request(request_id, body))

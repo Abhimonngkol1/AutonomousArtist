@@ -281,12 +281,26 @@ class StubImageBackend:
         return output.getvalue()
 
 
-def create_image_backend(name: str) -> ImageBackend:
+def create_image_backend(name: str, diffusion_config=None) -> ImageBackend:
     """Create a configured renderer or fail explicitly for unsupported backends."""
     if name == "pillow":
         return PillowImageBackend()
     if name == "stub":
         return StubImageBackend()
+    if name == "diffusers":
+        from ..config import DiffusionConfig
+        from .diffusion import DiffusionImageBackend
+
+        return DiffusionImageBackend(diffusion_config or DiffusionConfig())
     raise ValueError(
-        f"Image backend {name!r} is not implemented. Choose 'pillow' or 'stub'."
+        f"Image backend {name!r} is not implemented. Choose 'pillow', 'diffusers', or 'stub'."
     )
+
+
+def create_sketch_renderer(name: str) -> ImageBackend:
+    """The fast renderer for checking plans before saving (novelty, visible change).
+
+    A diffusion painting takes far too long to make for every try, so checks
+    compare the artist's sketches; the stub stays a stub so tests stay fast.
+    """
+    return StubImageBackend() if name == "stub" else PillowImageBackend()

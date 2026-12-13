@@ -20,6 +20,16 @@ backends:
   vision_ollama_url: http://localhost:11434
   vision_base_url_env: VISION_API_BASE_URL
   vision_api_key_env: VISION_API_KEY
+  # Used when image: diffusers. The artist's sketch is painted over (img2img) by a
+  # local Stable Diffusion 1.5 model; strength 0.1 keeps the sketch, 0.95 ignores it.
+  diffusion:
+    model: stable-diffusion-v1-5/stable-diffusion-v1-5
+    lora: latent-consistency/lcm-lora-sdv1-5
+    strength: 0.55
+    steps: 6
+    guidance: 1.5
+    precision: auto
+    cpu_offload: true
 
 memory:
   backend: stub

@@ -106,3 +106,6 @@ pre { white-space: pre-wrap; word-break: break-word; background: #f7f6f3; border
 
 .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.8); display: flex; align-items: center; justify-content: center; z-index: 10; cursor: zoom-out; }
 .lightbox img { max-width: 92vw; max-height: 92vh; image-rendering: auto; background: #fff; }
+
+.rating { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.rating input { width: 100%; box-sizing: border-box; }

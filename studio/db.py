@@ -11,12 +11,21 @@ from typing import Any
 ARTWORK_STATUSES = {"draft", "pending", "published", "archived", "discarded"}
 ARTWORK_COLUMNS = (
     "id, parent_id, path, prompt, params_json, stage, status, created_at, "
-    "critique_json, decision_json, publication_json"
+    "critique_json, decision_json, publication_json, "
+    "caretaker_rating, caretaker_comment, rated_at, series_id"
 )
 # Columns added after Phase 3; created on demand so older databases keep working.
 REQUEST_STATUSES = ("open", "approved", "declined", "done")
 MIGRATION_COLUMNS = {
-    "artworks": {"decision_json": "TEXT", "publication_json": "TEXT"},
+    "artworks": {
+        "decision_json": "TEXT",
+        "publication_json": "TEXT",
+        # Your opinion of a work: 1 liked, -1 disliked, NULL not rated.
+        "caretaker_rating": "INTEGER",
+        "caretaker_comment": "TEXT",
+        "rated_at": "TEXT",
+        "series_id": "INTEGER",
+    },
     "sources": {"metadata_json": "TEXT"},
     "requests": {"kind": "TEXT NOT NULL DEFAULT 'ability'", "artwork_id": "INTEGER"},
 }
@@ -670,12 +679,18 @@ class Database:
 
     def _query_artworks(self, where: str, params: tuple[Any, ...], limit: int) -> list[dict[str, Any]]:
         """Return decoded artworks matching a fixed WHERE clause, newest first."""
+        return self._query_artworks_ordered(where, params, "id DESC", limit)
+
+    def _query_artworks_ordered(
+        self, where: str, params: tuple[Any, ...], order: str, limit: int
+    ) -> list[dict[str, Any]]:
+        """Decoded artworks matching a fixed WHERE clause in a fixed order."""
         if limit < 1:
             raise ValueError("Artwork result limit must be at least 1.")
         with self.connect() as connection:
             rows = connection.execute(
                 f"SELECT {ARTWORK_COLUMNS} FROM artworks WHERE {where} "
-                "ORDER BY id DESC LIMIT ?",
+                f"ORDER BY {order} LIMIT ?",
                 (*params, limit),
             ).fetchall()
         return [self._decode_artwork(row) for row in rows]
@@ -738,7 +753,10 @@ class Database:
 
     def _update_artwork(self, artwork_id: int, assignments: dict[str, Any]) -> None:
         """Update fixed artwork columns, failing when the artwork does not exist."""
-        allowed = {"status", "critique_json", "decision_json", "publication_json"}
+        allowed = {
+            "status", "critique_json", "decision_json", "publication_json",
+            "caretaker_rating", "caretaker_comment", "rated_at", "series_id",
+        }
         if not assignments or not set(assignments) <= allowed:
             raise ValueError("Unsupported artwork update.")
         if "status" in assignments and assignments["status"] not in ARTWORK_STATUSES:
@@ -751,6 +769,25 @@ class Database:
             )
             if cursor.rowcount != 1:
                 raise ValueError(f"Artwork {artwork_id} does not exist.")
+
+    def rate_artwork(self, artwork_id: int, rating: int | None, comment: str = "") -> None:
+        """Record your opinion of a work: 1 liked, -1 disliked, None to clear it."""
+        if rating not in (1, -1, None):
+            raise ValueError("A rating is 1 (liked), -1 (disliked), or None (cleared).")
+        self._update_artwork(
+            artwork_id,
+            {
+                "caretaker_rating": rating,
+                "caretaker_comment": " ".join(comment.split())[:500] if rating else None,
+                "rated_at": utc_now() if rating else None,
+            },
+        )
+
+    def caretaker_ratings(self, limit: int = 8) -> list[dict[str, Any]]:
+        """Works you rated, most recently rated first."""
+        return self._query_artworks_ordered(
+            "caretaker_rating IS NOT NULL", (), "rated_at DESC", limit
+        )
 
     def set_critique(self, artwork_id: int, critique: dict[str, Any]) -> None:
         """Store a critique for one artwork."""

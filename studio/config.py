@@ -7,6 +7,29 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+class DiffusionConfig(BaseModel):
+    """The local diffusion model that paints over the artist's sketch (img2img)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Hugging Face repository of a Stable Diffusion 1.5-compatible model.
+    model: str = "stable-diffusion-v1-5/stable-diffusion-v1-5"
+    # LCM-LoRA lets the model paint in a handful of steps; empty to turn it off.
+    lora: str = "latent-consistency/lcm-lora-sdv1-5"
+    # How much the model may change the sketch: 0 keeps it, 1 ignores it.
+    strength: float = Field(default=0.55, ge=0.1, le=0.95)
+    steps: int = Field(default=6, ge=1, le=50)
+    guidance: float = Field(default=1.5, ge=0, le=15)
+    # Added to every prompt; the artist's title and composition come first.
+    style: str = "painterly illustration, rich light and shadow, detailed brushwork"
+    negative: str = "text, letters, watermark, signature, blurry, deformed"
+    # auto: half precision, falling back to full precision if it paints black
+    # (some GTX 16xx cards do); fp32 uses more memory but always works.
+    precision: Literal["auto", "fp16", "fp32"] = "auto"
+    # Move parts of the model to the CPU between steps: slower, needs less VRAM.
+    cpu_offload: bool = True
+
+
 class BackendConfig(BaseModel):
     """Backend choices for the studio's model interfaces."""
 
@@ -31,6 +54,7 @@ class BackendConfig(BaseModel):
     vision_ollama_url: str = "http://localhost:11434"
     vision_base_url_env: str = "VISION_API_BASE_URL"
     vision_api_key_env: str = "VISION_API_KEY"
+    diffusion: DiffusionConfig = Field(default_factory=DiffusionConfig)
 
 
 class SourcesConfig(BaseModel):

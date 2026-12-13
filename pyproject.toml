@@ -20,6 +20,16 @@ phase1 = [
     "sentence-transformers>=3.0,<6",
 ]
 phase2 = ["open-clip-torch>=2.24,<3"]
+# Local painting over the artist's sketches (image backend "diffusers"). For a GPU,
+# install a CUDA build of torch first: see "Painting with a local diffusion model".
+diffusion = [
+    "torch>=2.4",
+    "diffusers>=0.30",
+    "transformers>=4.44",
+    "accelerate>=0.33",
+    "peft>=0.12",
+    "safetensors>=0.4",
+]
 
 [tool.setuptools.packages.find]
 include = ["studio*"]
