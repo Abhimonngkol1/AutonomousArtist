@@ -421,18 +421,26 @@ function requestCard(request) {
     banner(`Request ${request.id} marked ${status}.`);
     await loadRequests();
   });
-  const buttons = [
-    ["approved", "Approve"], ["declined", "Decline"], ["done", "Mark done"], ["open", "Reopen"],
-  ].filter(([status]) => status !== request.status)
+  const opinion = request.kind === "opinion";
+  reply.placeholder = opinion ? "Your answer to the artist" : "Reply to the artist (optional)";
+  const choices = opinion
+    ? [["done", "Send answer"], ["declined", "Dismiss"], ["open", "Reopen"]]
+    : [["approved", "Approve"], ["declined", "Decline"], ["done", "Mark done"], ["open", "Reopen"]];
+  const buttons = choices.filter(([status]) => status !== request.status)
     .map(([status, label]) => el("button", { onclick: () => answer(status) }, label));
+  const art = request.artwork;
   return el("div", { class: "entry" },
     el("div", { class: "row" },
+      pill(opinion ? "asks your opinion" : "asks for an ability", opinion ? "info" : ""),
       pill(request.status, REQUEST_STATUS_CLASS[request.status] || ""),
       pill(`from ${request.source}`, ""),
       request.times_felt > 1 && pill(`felt ${request.times_felt} times`, "warn"),
       el("span", { class: "muted small", text: when(request.updated_at) })),
     el("div", { class: "text" }, el("strong", { text: request.ask })),
     request.why && el("div", { class: "muted small", text: request.why }),
+    art && el("div", { class: "row" },
+      art.image_url && el("img", { src: art.image_url, alt: art.title, style: "max-width:160px;cursor:zoom-in", onclick: () => showImage(art.image_url) }),
+      el("span", { class: "muted small", text: `About artwork #${art.id}: ${art.title}` })),
     el("div", { class: "row" }, reply),
     el("div", { class: "row" }, buttons));
 }

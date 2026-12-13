@@ -231,7 +231,15 @@ class StudioApp:
 
     def requests(self) -> dict[str, Any]:
         db = self._scheduler().db
-        return {"requests": db.list_requests(limit=300), "statuses": list(REQUEST_STATUSES)}
+        requests = db.list_requests(limit=300)
+        for request in requests:
+            artwork = db.get_artwork(int(request["artwork_id"])) if request.get("artwork_id") else None
+            request["artwork"] = artwork and {
+                "id": artwork["id"],
+                "title": (artwork["params"].get("plan") or {}).get("title") or "Untitled",
+                "image_url": self.file_url(artwork["path"]),
+            }
+        return {"requests": requests, "statuses": list(REQUEST_STATUSES)}
 
     def answer_request(self, request_id: int, body: dict[str, Any]) -> dict[str, Any]:
         status = body.get("status")

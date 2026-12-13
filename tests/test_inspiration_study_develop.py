@@ -464,7 +464,8 @@ def test_reflection_gets_what_changed_not_its_own_echo(studio_root: Path) -> Non
     request = [r for r in llm.requests if r.get("task") == "reflection"][-1]
     data = json.loads(request["user_prompt"])
     assert [e["action"] for e in data["new_since_last_reflection"]] == ["experiment"]
-    assert data["previous_reflection_do_not_repeat"].startswith("Lately:")
+    # Its previous reflection is not shown: a small model copies it word for word.
+    assert "Lately:" not in request["user_prompt"]
     stored = {m["text"] for m in scheduler.db.all_memories() if m["metadata"].get("source") in {"reflection", "statement"}}
     assert not stored & set(data["related_memories"])  # its own words are not fed back
     result = last_event(scheduler)["result"]
@@ -888,49 +889,56 @@ def test_topic_similarity_ignores_generic_art_words() -> None:
 
 
 # ---------- improvement requests ----------
-def asking_reflection(ask: str, why: str = "I wanted soft light."):
+def asking_reflection(**fields):
     def reply(ctx):
         data = json.loads(ctx["user_prompt"].split("\n")[0])
         latest = (data["new_since_last_reflection"] or [{"summary": "quiet"}])[-1]["summary"]
         return json.dumps({
             "reflection": f"After {latest} I tried to paint glowing light.",
             "learned": [f"{latest} taught me about light"],
-            "request_ask": ask,
-            "request_why": why,
+            **fields,
         })
     return reply
 
 
-def test_reflection_can_ask_for_an_improvement(studio_root: Path) -> None:
-    llm = ScriptedLLM({"reflection": asking_reflection("Give me gradient fills so I can paint soft light.")})
+GRADIENTS = {"missing_ability": "gradients", "missing_detail": "I wanted soft glowing light."}
+
+
+def test_reflection_asks_for_an_ability_from_the_menu(studio_root: Path) -> None:
+    llm = ScriptedLLM({"reflection": asking_reflection(**GRADIENTS)})
     scheduler = make_scheduler(studio_root, llm)
     scheduler.run_tick(force_action="experiment")
 
     scheduler.run_tick(force_action="reflect")
 
     [request] = scheduler.db.list_requests()
-    assert request["ask"].startswith("Give me gradient fills")
+    assert request["kind"] == "ability"
+    assert request["ask"] == "Let me paint gradients or soft blends between colours"
+    assert "soft glowing light" in request["why"]
     assert request["status"] == "open" and request["source"] == "reflection"
-    assert last_event(scheduler)["result"]["data"]["improvement_request"]["result"] == "new request"
+    [filed] = last_event(scheduler)["result"]["data"]["improvement_request"]
+    assert filed["result"] == "new request"
     prompt = json.loads([r for r in llm.requests if r.get("task") == "reflection"][-1]["user_prompt"])
     assert "flat-colour shapes" in prompt["my_abilities"]
 
 
 def test_the_same_need_is_counted_not_asked_again(studio_root: Path) -> None:
-    llm = ScriptedLLM({"reflection": asking_reflection("Give me gradient fills so I can paint soft light.")})
+    llm = ScriptedLLM({"reflection": asking_reflection(**GRADIENTS)})
     scheduler = make_scheduler(studio_root, llm)
     scheduler.run_tick(force_action="experiment")
     scheduler.run_tick(force_action="reflect")
-    llm.overrides["reflection"] = asking_reflection("Please add gradient fills for soft light.")
+    llm.overrides["reflection"] = asking_reflection(
+        missing_ability="gradients", missing_detail="A sunset needs a smooth sky."
+    )
     scheduler.run_tick(force_action="critique")
     scheduler.run_tick(force_action="reflect")
 
     [request] = scheduler.db.list_requests()
-    assert request["times_felt"] == 2
+    assert request["times_felt"] == 2 and "sunset" in request["why"]
 
 
 def test_your_answer_reaches_the_artist_and_is_not_asked_again(studio_root: Path) -> None:
-    llm = ScriptedLLM({"reflection": asking_reflection("Give me gradient fills so I can paint soft light.")})
+    llm = ScriptedLLM({"reflection": asking_reflection(**GRADIENTS)})
     scheduler = make_scheduler(studio_root, llm)
     scheduler.run_tick(force_action="experiment")
     scheduler.run_tick(force_action="reflect")
@@ -943,8 +951,71 @@ def test_your_answer_reaches_the_artist_and_is_not_asked_again(studio_root: Path
     prompt = json.loads([r for r in llm.requests if r.get("task") == "reflection"][-1]["user_prompt"].split("\n")[0])
     [seen] = prompt["my_requests_to_caretaker"]
     assert seen["status"] == "declined" and seen["your_caretakers_reply"].startswith("Not yet")
-    assert last_event(scheduler)["result"]["data"]["improvement_request"]["result"] == "already declined"
+    [filed] = last_event(scheduler)["result"]["data"]["improvement_request"]
+    assert filed["result"] == "already declined"
     assert len(scheduler.db.list_requests()) == 1
+
+
+@pytest.mark.parametrize(
+    "advice",
+    [
+        "Improve your ability to apply tone and shading in etching.",
+        "Practise creating more complex colour scales with notan values.",
+        "I need to improve my ability to critique my work effectively.",
+        "What improvement would allow me to better apply composition?",
+        "Use a vision model to analyze the color harmony.",
+    ],
+)
+def test_advice_to_itself_is_not_a_request(studio_root: Path, advice: str) -> None:
+    """Live run: every one of these was filed as a 'request' by qwen3 1.7b."""
+    llm = ScriptedLLM({"reflection": asking_reflection(other_request=advice, question_for_caretaker=advice)})
+    scheduler = make_scheduler(studio_root, llm)
+    scheduler.run_tick(force_action="experiment")
+    scheduler.run_tick(force_action="reflect")
+    assert last_event(scheduler)["status"] == "ok"
+    assert scheduler.db.list_requests() == []
+
+
+def test_a_real_other_request_is_kept(studio_root: Path) -> None:
+    llm = ScriptedLLM({"reflection": asking_reflection(other_request="Give me a way to repeat a shape as a pattern.")})
+    scheduler = make_scheduler(studio_root, llm)
+    scheduler.run_tick(force_action="experiment")
+    scheduler.run_tick(force_action="reflect")
+    [request] = scheduler.db.list_requests()
+    assert request["kind"] == "ability" and request["ask"].startswith("Give me a way")
+
+
+def test_the_artist_can_ask_your_opinion_on_an_artwork(studio_root: Path) -> None:
+    llm = ScriptedLLM({"reflection": asking_reflection(
+        question_for_caretaker="Does the red band make this sketch feel too heavy?",
+        about_artwork_id=1,
+    )})
+    scheduler = make_scheduler(studio_root, llm)
+    scheduler.run_tick(force_action="experiment")
+    scheduler.run_tick(force_action="reflect")
+
+    [request] = scheduler.db.list_requests()
+    assert request["kind"] == "opinion" and request["artwork_id"] == 1
+    prompt = json.loads([r for r in llm.requests if r.get("task") == "reflection"][-1]["user_prompt"].split("\n")[0])
+    assert prompt["my_recent_artworks"][0]["id"] == 1
+
+    scheduler.db.answer_request(request["id"], "done", "A little. Try a thinner band.")
+    scheduler.run_tick(force_action="critique")
+    scheduler.run_tick(force_action="reflect")
+    prompt = json.loads([r for r in llm.requests if r.get("task") == "reflection"][-1]["user_prompt"].split("\n")[0])
+    [seen] = prompt["my_requests_to_caretaker"]
+    assert seen["kind"] == "opinion" and seen["your_caretakers_reply"] == "A little. Try a thinner band."
+
+
+def test_an_opinion_about_a_missing_artwork_drops_the_id(studio_root: Path) -> None:
+    llm = ScriptedLLM({"reflection": asking_reflection(
+        question_for_caretaker="Which of my sketches do you like best?", about_artwork_id=99,
+    )})
+    scheduler = make_scheduler(studio_root, llm)
+    scheduler.run_tick(force_action="experiment")
+    scheduler.run_tick(force_action="reflect")
+    [request] = scheduler.db.list_requests()
+    assert request["kind"] == "opinion" and request["artwork_id"] is None
 
 
 def test_research_beyond_the_artists_tools_files_a_request(studio_root: Path) -> None:
@@ -953,14 +1024,38 @@ def test_research_beyond_the_artists_tools_files_a_request(studio_root: Path) ->
 
     def research_reply(ctx):
         data = json.loads(stub.generate(ctx))
-        return json.dumps({**data, "request_ask": "Let me blur edges softly.",
-                           "request_why": "Sfumato needs soft blended edges."})
+        return json.dumps({**data, "can_apply_with_my_abilities": "no",
+                           "missing_ability": "gradients",
+                           "missing_detail": "Sfumato needs soft blended edges."})
 
     llm.overrides["research"] = research_reply
     scheduler.run_tick(force_action="research", action_params={"query": "sfumato"})
 
     [request] = scheduler.db.list_requests()
     assert request["source"] == "research" and "Sfumato" in request["why"]
+    assert request["ask"] == "Let me paint gradients or soft blends between colours"
+
+
+def test_a_missing_ability_is_ignored_when_the_artist_says_it_can_apply_it(studio_root: Path) -> None:
+    scheduler, _, llm = research_scheduler(studio_root, [(1, "Sfumato")])
+    stub = StubLLM()
+    llm.overrides["research"] = lambda ctx: json.dumps({
+        **json.loads(stub.generate(ctx)), "can_apply_with_my_abilities": "yes",
+        "missing_ability": "gradients",
+    })
+    scheduler.run_tick(force_action="research", action_params={"query": "sfumato"})
+    assert scheduler.db.list_requests() == []
+
+
+def test_more_books_names_the_subject_and_unknown_items_are_ignored(studio_root: Path) -> None:
+    from studio.improvement_requests import request_ability
+
+    db = make_scheduler(studio_root).db
+    filed = request_ability(db, "more_books", "Islamic geometric patterns", "While reading", "reading")
+    assert filed["result"] == "new request"
+    assert db.list_requests()[0]["ask"] == "Add more books to my library about Islamic geometric patterns"
+    assert request_ability(db, "a jetpack", "fly", "While reading", "reading") is None
+    assert request_ability(db, "none", "", "While reading", "reading") is None
 
 
 def test_requests_are_not_an_action_the_artist_can_pick(studio_root: Path) -> None:
@@ -1027,3 +1122,35 @@ def test_being_rate_limited_also_pauses_online_actions(studio_root: Path) -> Non
     _log_research(scheduler, "SourceRequestError: Source returned HTTP 429 for https://x", minutes_ago=2)
     research = next(a for a in scheduler.action_availability() if a["name"] == "research")
     assert "slow down" in research["nudge"]
+
+
+def test_caretaker_fields_are_required_so_a_small_model_decides(studio_root: Path) -> None:
+    llm = ScriptedLLM()
+    scheduler = make_scheduler(studio_root, llm)
+    scheduler.run_tick(force_action="experiment")
+    scheduler.run_tick(force_action="reflect")
+    schema = [r for r in llm.requests if r.get("task") == "reflection"][-1]["response_schema"]
+    assert {"missing_ability", "question_for_caretaker"} <= set(schema["required"])
+
+
+def test_only_one_opinion_question_is_open_at_a_time(studio_root: Path) -> None:
+    from studio.improvement_requests import ask_opinion
+
+    db = make_scheduler(studio_root).db
+    first = ask_opinion(db, "Is my palette too muted lately?", None, "reflection")
+    second = ask_opinion(db, "Should I try larger shapes next?", None, "reflection")
+    assert first["result"] == "new request"
+    assert second == {"request_id": first["request_id"], "result": "still waiting for an answer"}
+    db.answer_request(first["request_id"], "done", "A little.")
+    assert ask_opinion(db, "Should I try larger shapes next?", None, "reflection")["result"] == "new request"
+
+
+def test_an_opinion_naming_a_work_by_title_is_linked_to_it(studio_root: Path) -> None:
+    from studio.improvement_requests import ask_opinion
+
+    scheduler = make_scheduler(studio_root)
+    scheduler.run_tick(force_action="experiment")
+    artwork = scheduler.db.list_artworks(limit=1)[0]
+    title = artwork["params"]["plan"]["title"]
+    filed = ask_opinion(scheduler.db, f"What do you think of the rhythm in '{title}'?", None, "reflection")
+    assert scheduler.db.get_request(filed["request_id"])["artwork_id"] == artwork["id"]

@@ -518,20 +518,28 @@ Kandinsky's *Concerning the Spiritual in Art*, Crane's *Line and Form*, Dresser'
 
 ### The artist's requests
 
-The artist cannot change its own tools, so it can ask you. Its prompts describe
-what it can do (flat-colour shapes on a 512px canvas, museum images, Wikipedia,
-a small vision model). When a reflection, or research into a technique, shows it
-needs something beyond that, it may file one specific request with the reason,
-for example soft gradients after researching sfumato.
+The artist cannot change its own tools, so it can write to you. There are two
+kinds of message:
 
-- Requests are not an action: the artist cannot pick "ask for something" when
-  bored. They only come out of reflection and research.
-- The same need again is counted ("felt 3 times") instead of asked again, and a
-  request you approved, declined, or marked done is not repeated.
-- Answer in the panel's **Requests** tab, with an optional reply. Approving only
-  tells the artist you agree; building it is up to you. The artist reads your
-  answers and replies the next time it reflects.
-- `python -m studio requests [--status open]` lists them in the terminal.
+- **Asks for an ability**: something you could add. The artist does not write
+  these freely (a small model then writes advice to itself, such as "improve
+  your composition"). It picks what is missing from a fixed menu (gradients,
+  textures, transparency, curves, a bigger canvas, a better vision or language
+  model, more books or images on a subject, web search) and says what it was
+  trying to do. Research and reading only ask when the artist says it cannot
+  apply what it learned. Reflection may also ask for something not on the menu;
+  text that reads as advice to itself ("improve...", "practise...") is dropped.
+- **Asks your opinion**: a question, often about one of its artworks (the panel
+  shows the picture). Only one question is open at a time; it waits for your
+  answer before asking another.
+
+Requests are not an action: the artist cannot pick "ask for something" when
+bored. They come out of reflection, research, and reading. The same need again
+is counted ("felt 3 times") instead of asked again, and a request you have
+answered is not repeated. Answer in the panel's **Requests** tab: approve,
+decline, or mark done an ability; write and send an answer to a question. The
+artist reads your replies the next time it reflects.
+`python -m studio requests [--status open]` lists them in the terminal.
 
 ### Phase 4 manual checklist
 

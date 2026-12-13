@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..actions.base import ActionResult, StubAction
 from ..db import Database
-from ..improvement_requests import file_request
+from ..improvement_requests import request_ability
 from ..sources.research import summarize_research
 from ..sources.wikipedia import AlreadyResearchedError, SearchCandidate
 from ..textsim import shares_a_stem, stem_similarity
@@ -288,12 +288,15 @@ class ResearchAction(StubAction):
             queued = next_topic
             _write_queue(db, [*remaining, next_topic])
 
-        request = file_request(
-            db,
-            result.request_ask,
-            f"While researching {source.title}: {result.request_why or ''}".strip(),
-            "research",
-        )
+        request = None
+        if result.can_apply_with_my_abilities in ("partly", "no"):
+            request = request_ability(
+                db,
+                result.missing_ability,
+                result.missing_detail,
+                f"While researching {source.title}",
+                "research",
+            )
         summary = f"Researched {source.title} using Wikipedia."
         if switched_from:
             summary = (

@@ -18,6 +18,7 @@ REQUEST_STATUSES = ("open", "approved", "declined", "done")
 MIGRATION_COLUMNS = {
     "artworks": {"decision_json": "TEXT", "publication_json": "TEXT"},
     "sources": {"metadata_json": "TEXT"},
+    "requests": {"kind": "TEXT NOT NULL DEFAULT 'ability'", "artwork_id": "INTEGER"},
 }
 SOURCE_COLUMNS = (
     "id, provider, source_id, title, artist, url, license, local_path, fetched_at, metadata_json"
@@ -138,7 +139,9 @@ class Database:
                     source TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'open',
                     times_felt INTEGER NOT NULL DEFAULT 1,
-                    reply TEXT NOT NULL DEFAULT ''
+                    reply TEXT NOT NULL DEFAULT '',
+                    kind TEXT NOT NULL DEFAULT 'ability',
+                    artwork_id INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS books (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -394,14 +397,16 @@ class Database:
         return [self._decode_source(row) for row in reversed(rows)]
 
     # -- improvement requests (the artist's message board to you) ----------
-    def add_request(self, ask: str, why: str, source: str) -> int:
-        """Store a new improvement request from the artist."""
+    def add_request(
+        self, ask: str, why: str, source: str, kind: str = "ability", artwork_id: int | None = None
+    ) -> int:
+        """Store a new request from the artist: an ability to add, or a question."""
         now = utc_now()
         with self.connect() as connection:
             cursor = connection.execute(
-                "INSERT INTO requests(created_at, updated_at, ask, why, source) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (now, now, ask, why, source),
+                "INSERT INTO requests(created_at, updated_at, ask, why, source, kind, artwork_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (now, now, ask, why, source, kind, artwork_id),
             )
             return int(cursor.lastrowid)
 
