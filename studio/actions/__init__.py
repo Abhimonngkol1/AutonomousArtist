@@ -11,6 +11,7 @@ from .reflect import ReflectAction
 from .research import ResearchAction
 from .rest import RestAction
 from .seek_inspiration import SeekInspirationAction
+from .series import EndSeriesAction, StartSeriesAction
 from .study_artwork import StudyArtworkAction
 
 
@@ -22,6 +23,8 @@ def get_actions() -> dict[str, StubAction]:
         ResearchAction(),
         ReadBookAction(),
         ReflectAction(),
+        StartSeriesAction(),
+        EndSeriesAction(),
         ExperimentAction(),
         DevelopAction(),
         CritiqueAction(),

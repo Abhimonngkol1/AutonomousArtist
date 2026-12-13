@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .actions import get_actions
 from .backends.llm import StubLLM, create_llm_backend
 from .config import load_config
 from .db import Database, utc_now
@@ -34,10 +35,7 @@ def _parser() -> argparse.ArgumentParser:
 
     tick_parser = subparsers.add_parser("tick", help="Run one studio tick")
     tick_parser.add_argument("--once", action="store_true", help="Explicitly run one tick")
-    tick_parser.add_argument("--force-action", choices=[
-        "seek_inspiration", "study_artwork", "research", "reflect", "experiment",
-        "develop", "critique", "decide", "publish", "rest",
-    ])
+    tick_parser.add_argument("--force-action", choices=list(get_actions()))
     tick_parser.add_argument(
         "--params",
         help="JSON object of parameters for --force-action",

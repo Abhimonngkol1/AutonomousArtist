@@ -164,6 +164,17 @@ class Database:
                     next_section INTEGER NOT NULL DEFAULT 0,
                     finished_at TEXT
                 );
+                CREATE TABLE IF NOT EXISTS series (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    theme TEXT NOT NULL,
+                    goal TEXT NOT NULL DEFAULT '',
+                    seed TEXT NOT NULL DEFAULT '',
+                    planned_count INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'open',
+                    reflection TEXT NOT NULL DEFAULT '',
+                    ended_at TEXT
+                );
                 CREATE TABLE IF NOT EXISTS caps (
                     day TEXT NOT NULL,
                     action TEXT NOT NULL,
@@ -472,6 +483,75 @@ class Database:
                 "SELECT * FROM books WHERE next_section < sections ORDER BY id LIMIT 1"
             ).fetchone()
         return dict(row) if row else None
+
+    def start_series(self, theme: str, goal: str, planned_count: int, seed: str = "") -> int:
+        """Open a new series of related works. Only one series is open at a time."""
+        if self.open_series() is not None:
+            raise ValueError("A series is already open; end it before starting another.")
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "INSERT INTO series(created_at, theme, goal, seed, planned_count) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (utc_now(), theme, goal, seed, planned_count),
+            )
+            return int(cursor.lastrowid)
+
+    def open_series(self) -> dict[str, Any] | None:
+        """The series the artist is working on, with how many works it holds."""
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM series WHERE status = 'open' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        return self._with_work_count(dict(row)) if row else None
+
+    def get_series(self, series_id: int) -> dict[str, Any] | None:
+        with self.connect() as connection:
+            row = connection.execute("SELECT * FROM series WHERE id = ?", (series_id,)).fetchone()
+        return self._with_work_count(dict(row)) if row else None
+
+    def list_series(self, limit: int = 10) -> list[dict[str, Any]]:
+        """Series, newest first."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM series ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [self._with_work_count(dict(row)) for row in rows]
+
+    def _with_work_count(self, series: dict[str, Any]) -> dict[str, Any]:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) AS n FROM artworks WHERE series_id = ? AND stage = 'sketch'",
+                (series["id"],),
+            ).fetchone()
+        series["works"] = int(row["n"])
+        return series
+
+    def series_artworks(self, series_id: int) -> list[dict[str, Any]]:
+        """The works of one series, oldest first."""
+        return self._query_artworks_ordered("series_id = ?", (series_id,), "id ASC", 200)
+
+    def count_artworks_since(self, timestamp: str) -> int:
+        """New sketches made after a moment (UTC ISO timestamp)."""
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) AS n FROM artworks WHERE stage = 'sketch' AND created_at > ?",
+                (timestamp,),
+            ).fetchone()
+        return int(row["n"])
+
+    def set_artwork_series(self, artwork_id: int, series_id: int | None) -> None:
+        self._update_artwork(artwork_id, {"series_id": series_id})
+
+    def end_series(self, series_id: int, status: str, reflection: str) -> None:
+        """Close a series as finished (it reached its size) or abandoned."""
+        if status not in ("finished", "abandoned"):
+            raise ValueError("A series ends finished or abandoned.")
+        with self.connect() as connection:
+            connection.execute(
+                "UPDATE series SET status = ?, reflection = ?, ended_at = ? "
+                "WHERE id = ? AND status = 'open'",
+                (status, reflection, utc_now(), series_id),
+            )
 
     def finish_book(self, book_id: int) -> None:
         """Mark a book read to the end (e.g. when its text turned out shorter)."""

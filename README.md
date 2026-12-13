@@ -559,6 +559,43 @@ decline, or mark done an ability; write and send an answer to a question. The
 artist reads your replies the next time it reflects.
 `python -m studio requests [--status open]` lists them in the terminal.
 
+### Honest eyes: a blind look and your ratings
+
+The artist's critique no longer trusts its own description. The vision model is
+shown the picture as "an untitled picture by an unknown artist", so it reports
+what is actually there. The critic then compares those notes with what the
+artist meant to draw and records `matches_intent` (yes, partly, or no) and
+`intent_gap` (what a viewer did not see). A revision is told what the viewer
+missed.
+
+You can rate any artwork in the panel's **Artworks** tab with 👍 or 👎 and an
+optional comment ("the soft edges work", "too crowded at the top"). Your latest
+ratings go into the artist's planning and reflection prompts as
+`my_caretakers_taste`. It learns what you respond to, but it is told not to
+copy those works. **Clear** removes a rating.
+
+### Series
+
+A series is 3-6 related works around one theme. The artist starts one with the
+`start_series` action when something catches its interest. The theme comes
+from what it has been taking in: topics it researched or wants to explore,
+lessons from the book it is reading, your ratings, and its earlier series,
+which it must not repeat. You can also force one with a theme:
+`python -m studio tick --force-action start_series --params '{"theme": "night tides", "size": 4}'`.
+
+While a series is open:
+
+- every experiment is its next part ("Part 2 of 4 of your series ...");
+- a revision of a part stays in the series but does not count as a new part;
+- the panel's Studio tab shows **Series: theme (2/4)**.
+
+When all parts exist, the artist is steered to `end_series`. It can also end a
+series early, and the series is then marked abandoned. Ending writes a
+look-back to the diary and memory: what it explored, how the first and last
+works differ (with their critique scores), what it learned, and what to try
+next. After a series, it makes two free sketches before it may start another,
+so series come and go rather than taking over.
+
 ### Phase 4 manual checklist
 
 1. Run the four forced ticks above, then `python -m studio artworks`; the work

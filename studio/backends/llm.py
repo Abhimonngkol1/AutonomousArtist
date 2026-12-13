@@ -42,6 +42,32 @@ class StubLLM:
                     "statement": "I explore quiet forms, restrained palettes, and deliberate variation.",
                 }
             )
+        if task == "series_plan":
+            try:
+                request = json.loads(context.get("user_prompt", "{}"))
+            except json.JSONDecodeError:
+                request = {}
+            theme = str(request.get("theme_i_have_in_mind") or "").strip("\"' ")
+            theme = theme or self._random.choice(
+                ["Tides of warm light", "Quiet grids", "Leaves in wind", "Night horizons"]
+            )
+            return json.dumps(
+                {
+                    "theme": theme[:120] or "Quiet grids",
+                    "goal": "Find how far one idea can change while still feeling like itself.",
+                    "seed": "what I have been reading and researching lately",
+                    "planned_count": int(request.get("size") or 3),
+                }
+            )
+        if task == "series_reflection":
+            return json.dumps(
+                {
+                    "what_i_explored": "One theme through changing colour and placement.",
+                    "what_changed": "The later works used fewer, larger shapes.",
+                    "what_i_learned": "Restraint made the theme easier to read.",
+                    "next_direction": "Try a busier, more rhythmic composition.",
+                }
+            )
         if task == "consolidation":
             return json.dumps(
                 {

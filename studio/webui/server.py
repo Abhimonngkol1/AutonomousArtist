@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from ..actions.research import read_research_queue
 from ..library import reading_status
+from ..series import series_progress
 from ..db import REQUEST_STATUSES
 from ..backends.llm import StubLLM, create_llm_backend
 from ..cli import collect_doctor_checks, review_pending
@@ -186,6 +187,12 @@ class StudioApp:
             },
             "research_queue": read_research_queue(db),
             "reading": reading_status(db),
+            "series": series_progress(db),
+            "last_series": next(
+                ({"theme": x["theme"], "status": x["status"], "reflection": x["reflection"]}
+                 for x in db.list_series(limit=1) if x["status"] != "open"),
+                None,
+            ),
             "open_requests": len(db.list_requests("open")),
             "backends": {
                 "llm": backends.llm if backends.llm == "stub" else f"{backends.llm} · {backends.llm_model}",

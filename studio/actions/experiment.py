@@ -14,6 +14,7 @@ from ..originality import (
     unused_title,
 )
 from ..library import take_practice_exercise
+from ..series import series_challenge, series_progress
 from .artwork_generation import compose_artwork_plan, save_artwork
 from .params import CreationParams
 
@@ -35,11 +36,18 @@ class ExperimentAction(StubAction):
         # An exercise from the book it is reading comes first: practice makes the
         # reading count. Otherwise a random creative challenge.
         practice = take_practice_exercise(db)
-        challenge = (
+        reading = (
             f"Practise what you read in {practice['book']}: {practice['exercise']}"
             if practice
-            else pick_challenge(db)
+            else None
         )
+        # While a series is open, every new sketch is its next part.
+        series = series_progress(db)
+        if series is not None and not series["complete"]:
+            challenge = series_challenge(series) + (f" Also: {reading}" if reading else "")
+        else:
+            series = None
+            challenge = reading or pick_challenge(db)
         canvas_colour = pick_canvas_colour(db)
         own_titles = own_recent_titles(db)
         measured: dict[str, Any] = {}
@@ -68,6 +76,7 @@ class ExperimentAction(StubAction):
             creative_challenge=challenge,
             recent_own_works=recent_work_summaries(db),
             canvas_colour=canvas_colour,
+            series=series,
         )
         artwork_id, image_path = save_artwork(
             plan,
@@ -76,13 +85,20 @@ class ExperimentAction(StubAction):
             None,
             ctx,
         )
+        if series is not None:
+            db.set_artwork_series(artwork_id, int(series["id"]))
         relative_path = image_path.relative_to(
             Path(ctx["project_root"]).resolve()
         ).as_posix()
+        part = (
+            f" Part {series['works_made'] + 1}/{series['planned']} of series '{series['theme']}'."
+            if series is not None
+            else ""
+        )
         return ActionResult(
             status="ok",
             summary=(
-                f"Created sketch {artwork_id}: {plan.title} (challenge: {challenge}). "
+                f"Created sketch {artwork_id}: {plan.title} (challenge: {challenge}).{part} "
                 f"Saved {relative_path}."
             ),
             data={
@@ -92,6 +108,7 @@ class ExperimentAction(StubAction):
                 "artist_note": plan.artist_note,
                 "creative_challenge": challenge,
                 "practising_reading": practice is not None,
+                "series_id": None if series is None else series["id"],
                 "canvas_colour": canvas_colour,
                 "novelty_before_saving": measured.get("novelty"),
                 "image_size": ctx["image_size"],

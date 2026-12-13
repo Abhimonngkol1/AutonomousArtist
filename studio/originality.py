@@ -217,8 +217,13 @@ def unused_title(title: str, own_titles: list[str]) -> str:
     used = {" ".join(t.casefold().split()) for t in own_titles}
     if " ".join(title.casefold().split()) not in used:
         return title
+    # Number the base title, so "Fractals IX" taken becomes "Fractals X", not "Fractals IX II".
+    words = title.split()
+    while len(words) > 1 and words[-1] in _NUMBERS:
+        words.pop()
+    base = " ".join(words)
     for number in range(2, 1000):
-        candidate = f"{title[:90].rstrip()} {_roman(number)}"
+        candidate = f"{base[:90].rstrip()} {_roman(number)}"
         if " ".join(candidate.casefold().split()) not in used:
             return candidate
     return f"{title[:80].rstrip()} {random.randrange(10**6)}"
@@ -232,6 +237,9 @@ def _roman(number: int) -> str:
         while number >= value:
             out, number = out + letters, number - value
     return out
+
+
+_NUMBERS = {_roman(n) for n in range(2, 100)}
 
 
 def ensure_artwork_embeddings(ctx: dict[str, Any], embedder) -> None:

@@ -134,6 +134,7 @@ def compose_artwork_plan(
     creative_challenge: str | None = None,
     recent_own_works: list[dict[str, Any]] | None = None,
     canvas_colour: str | None = None,
+    series: dict[str, Any] | None = None,
 ) -> ArtworkPlan:
     """Ask the configured LLM for a schema-limited drawing plan.
 
@@ -208,6 +209,14 @@ def compose_artwork_plan(
         request_data["creative_challenge"] = creative_challenge
     if canvas_colour:
         request_data["canvas_colour"] = canvas_colour
+    if series:
+        request_data["my_series"] = quote_untrusted_text(
+            json.dumps(
+                {key: series[key] for key in ("theme", "goal", "works_made", "planned", "works_so_far")},
+                ensure_ascii=False,
+            ),
+            max_length=1500,
+        )
     taste = caretaker_taste(db)
     if taste:
         request_data["my_caretakers_taste"] = taste
@@ -264,6 +273,11 @@ def compose_artwork_plan(
         system_prompt += (
             " my_caretakers_taste lists works your caretaker liked or did not like, and "
             "why; learn from what they respond to, but do not copy those works."
+        )
+    if series:
+        system_prompt += (
+            " This work belongs to my_series: keep the series' theme and goal so the "
+            "works read as a family, and build on works_so_far without repeating them."
         )
     if parent_plan is not None:
         system_prompt += (
