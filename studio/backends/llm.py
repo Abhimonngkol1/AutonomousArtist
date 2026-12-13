@@ -64,6 +64,15 @@ class StubLLM:
                     "next_topic": "colour harmony",
                 }
             )
+        if task == "book_lesson":
+            return json.dumps(
+                {
+                    "summary": "The section explains how dark and light masses balance a picture.",
+                    "lesson": "Arrange a few large dark and light masses before any detail.",
+                    "exercise": "Divide the canvas into three dark and two light masses.",
+                    "can_apply_with_my_abilities": "yes",
+                }
+            )
         if task == "artwork_plan":
             stage = context.get("artwork_stage", "sketch")
             # Like a real model asked for something new: once the studio has work,

@@ -14,6 +14,7 @@ from ..originality import (
     reject_own_title,
     unused_title,
 )
+from ..library import take_practice_exercise
 from .artwork_generation import compose_artwork_plan, save_artwork
 from .params import CreationParams
 
@@ -32,7 +33,14 @@ class ExperimentAction(StubAction):
     def run(self, params: dict[str, Any], ctx: dict[str, Any]) -> ActionResult:
         db = ctx["db"]
         direction = params.get("prompt", "")
-        challenge = pick_challenge(db)
+        # An exercise from the book it is reading comes first: practice makes the
+        # reading count. Otherwise a random creative challenge.
+        practice = take_practice_exercise(db)
+        challenge = (
+            f"Practise what you read in {practice['book']}: {practice['exercise']}"
+            if practice
+            else pick_challenge(db)
+        )
         canvas_colour = pick_canvas_colour(db)
         own_titles = own_recent_titles(db)
         measured: dict[str, Any] = {}
@@ -86,6 +94,7 @@ class ExperimentAction(StubAction):
                 "title": plan.title,
                 "artist_note": plan.artist_note,
                 "creative_challenge": challenge,
+                "practising_reading": practice is not None,
                 "canvas_colour": canvas_colour,
                 "novelty_before_saving": measured.get("novelty"),
                 "image_size": ctx["image_size"],

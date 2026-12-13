@@ -19,7 +19,8 @@ MY_ABILITIES = (
     "I draw by listing flat-colour shapes (lines, rectangles, ellipses, polygons) on a "
     "512x512 canvas, with no brushes, gradients, textures, transparency, or photos. "
     "I can browse open-access museum collections (Met, Cleveland), look at an image "
-    "with a small vision model, read Wikipedia summaries, and critique my own work."
+    "with a small vision model, read Wikipedia summaries, read art books from my "
+    "library, and critique my own work."
 )
 REQUEST_FIELDS_HELP = (
     "request_ask: only if this showed you need something your abilities cannot do, one "

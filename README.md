@@ -494,6 +494,28 @@ read, topics already tried, and the fresh topics to explore next. Topics are
 compared by word stems, ignoring generic words such as art, painting,
 technique, and visual.
 
+### The library
+
+Wikipedia says what something is; a teaching book says how to do it. The artist
+has a library of public-domain art books stored as text under `data/library`, so
+reading needs no internet. The `read_book` action reads the next section (about
+3,500 characters) of the first unfinished book, saves the lesson to memory, and
+sets an exercise; the next `experiment` practises the newest exercise instead of
+a random creative challenge. The panel's Studio tab shows the book and part.
+
+```bash
+python -m studio library                    # books and reading progress
+python -m studio library add-recommended    # download the recommended books
+python -m studio library add-gutenberg 45410 26054   # any Project Gutenberg numbers
+python -m studio library add-file notes.txt --title "My Notes" --author "Me"
+```
+
+The recommended books, in reading order, teach what a flat-shape painter can
+use: Dow's *Composition* (line, notan, colour), Ross's *A Theory of Pure Design*,
+Chevreul's *The Laws of Contrast of Colour*, Munsell's *A Color Notation*,
+Kandinsky's *Concerning the Spiritual in Art*, Crane's *Line and Form*, Dresser's
+*Principles of Decorative Design*, and Ruskin's *The Elements of Drawing*.
+
 ### The artist's requests
 
 The artist cannot change its own tools, so it can ask you. Its prompts describe

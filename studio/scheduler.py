@@ -20,6 +20,7 @@ from .config import StudioConfig
 from .actions.decide import QUEUED_ACTION_KEY
 from .actions.params import describe_params, parse_params
 from .actions.research import fresh_topics
+from .library import reading_status
 from .boredom import FRUITLESS_WEIGHT, BoredomReport, boredom_levels, mood_for
 from .db import Database
 from .decision import DecisionEngine, DecisionOutput, decision_schema
@@ -467,6 +468,7 @@ class Scheduler:
                 dict.fromkeys(self.db.past_research_queries(limit=60))
             )[:20],
             "research_topics_to_explore_next": fresh_topics(self.db, limit=6),
+            "book_i_am_reading": reading_status(self.db),
         }
 
     def _artworks_waiting(self) -> dict[str, list[dict[str, Any]]]:

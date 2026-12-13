@@ -55,6 +55,19 @@ def _parser() -> argparse.ArgumentParser:
         "requests", help="Show the artist's improvement requests (answer them in the panel)"
     )
     requests_parser.add_argument("--status", choices=["open", "approved", "declined", "done"])
+    library_parser = subparsers.add_parser(
+        "library", help="Show the artist's books, or add public-domain art books"
+    )
+    library_parser.add_argument(
+        "library_action",
+        nargs="?",
+        default="list",
+        choices=["list", "add-recommended", "add-gutenberg", "add-file"],
+        help="list (default); add-recommended; add-gutenberg NUMBER...; add-file PATH --title T",
+    )
+    library_parser.add_argument("items", nargs="*", help="Gutenberg numbers, or one text file")
+    library_parser.add_argument("--title", help="title for add-file")
+    library_parser.add_argument("--author", default="", help="author for add-file")
     memory_parser = subparsers.add_parser("memory", help="Search semantic memories")
     memory_parser.add_argument("--query", required=True)
     memory_parser.add_argument("--k", type=int, default=5)
@@ -409,6 +422,44 @@ def _run_ui(config_path: Path, port: int, open_browser: bool) -> int:
     return 0
 
 
+def _library_command(args: argparse.Namespace, db: Database, project_root: Path) -> None:
+    from .library import RECOMMENDED_BOOKS, add_book_text, download_gutenberg
+
+    action = args.library_action
+    if action == "add-recommended":
+        for number, title, author in RECOMMENDED_BOOKS:
+            try:
+                book, added = download_gutenberg(db, project_root, number, title, author)
+            except Exception as error:  # keep going: one failed book should not stop the rest
+                print(f"Could not add {title}: {error}")
+                continue
+            print(f"{'Added' if added else 'Already have'}: {book['title']} ({book['sections']} parts)")
+    elif action == "add-gutenberg":
+        if not args.items:
+            raise ValueError("Give one or more Project Gutenberg book numbers.")
+        for item in args.items:
+            book, added = download_gutenberg(db, project_root, int(item))
+            print(f"{'Added' if added else 'Already have'}: {book['title']} ({book['sections']} parts)")
+    elif action == "add-file":
+        if len(args.items) != 1 or not args.title:
+            raise ValueError("Use: library add-file PATH --title TITLE [--author AUTHOR]")
+        path = Path(args.items[0])
+        book, added = add_book_text(
+            db, project_root, path.read_text(encoding="utf-8", errors="replace"),
+            args.title, args.author, path.resolve().as_uri(), "User-provided text; rights not verified",
+        )
+        print(f"{'Added' if added else 'Already have'}: {book['title']} ({book['sections']} parts)")
+    books = db.list_books()
+    if action == "list" and not books:
+        print("The library is empty. Add books with: python -m studio library add-recommended")
+    if action == "list":
+        for book in books:
+            progress = "finished" if book["finished_at"] else (
+                f"part {book['next_section'] + 1} of {book['sections']}"
+            )
+            print(f"{book['id']:>3} {book['title']} - {book['author'] or 'unknown'} [{progress}]")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run a CLI command and return its process exit code."""
     parser = _parser()
@@ -488,6 +539,9 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"       why: {request['why']}")
                 if request["reply"]:
                     print(f"       your reply: {request['reply']}")
+        elif args.command == "library":
+            scheduler.initialize()
+            _library_command(args, db, project_root)
         elif args.command == "memory":
             scheduler.initialize()
             if args.k < 1:

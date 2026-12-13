@@ -168,6 +168,12 @@ function renderState() {
       el("dd", {}, boredomPills(s.boredom)),
       el("dt", { text: "Curious about" }),
       el("dd", { text: s.research_queue.length ? s.research_queue.join(" · ") : "nothing queued" }),
+      el("dt", { text: "Reading" }),
+      el("dd", {
+        text: s.reading
+          ? `${s.reading.title} by ${s.reading.author || "unknown"} (part ${s.reading.next_section} of ${s.reading.sections})`
+          : "no unread book (python -m studio library add-recommended)",
+      }),
       el("dt", { text: "Queued next" }),
       el("dd", { text: s.queued_action ? `${s.queued_action.action} ${JSON.stringify(s.queued_action.params)}` : "nothing" }),
       el("dt", { text: "Artworks" }),

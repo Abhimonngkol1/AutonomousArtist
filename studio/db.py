@@ -140,6 +140,18 @@ class Database:
                     times_felt INTEGER NOT NULL DEFAULT 1,
                     reply TEXT NOT NULL DEFAULT ''
                 );
+                CREATE TABLE IF NOT EXISTS books (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    added_at TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    author TEXT NOT NULL DEFAULT '',
+                    url TEXT NOT NULL DEFAULT '',
+                    license TEXT NOT NULL DEFAULT '',
+                    local_path TEXT NOT NULL UNIQUE,
+                    sections INTEGER NOT NULL,
+                    next_section INTEGER NOT NULL DEFAULT 0,
+                    finished_at TEXT
+                );
                 CREATE TABLE IF NOT EXISTS caps (
                     day TEXT NOT NULL,
                     action TEXT NOT NULL,
@@ -414,6 +426,50 @@ class Database:
                 query + " ORDER BY updated_at DESC, id DESC LIMIT ?", (*params, limit)
             ).fetchall()
         return [dict(row) for row in rows]
+
+    # -- the library (books the artist reads, one section per visit) ---------
+    def add_book(
+        self, title: str, author: str, url: str, license_name: str, local_path: str, sections: int
+    ) -> tuple[int, bool]:
+        """Store a book; returns (id, inserted). A book already in the library is kept."""
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT id FROM books WHERE local_path = ?", (local_path,)
+            ).fetchone()
+            if row:
+                return int(row["id"]), False
+            cursor = connection.execute(
+                "INSERT INTO books(added_at, title, author, url, license, local_path, sections) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (utc_now(), title, author, url, license_name, local_path, sections),
+            )
+            return int(cursor.lastrowid), True
+
+    def list_books(self) -> list[dict[str, Any]]:
+        """Every book in the library, in reading order."""
+        with self.connect() as connection:
+            rows = connection.execute("SELECT * FROM books ORDER BY id").fetchall()
+        return [dict(row) for row in rows]
+
+    def current_book(self) -> dict[str, Any] | None:
+        """The first book not yet finished."""
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM books WHERE next_section < sections ORDER BY id LIMIT 1"
+            ).fetchone()
+        return dict(row) if row else None
+
+    def advance_book(self, book_id: int) -> None:
+        """Mark one more section read; record when the book is finished."""
+        with self.connect() as connection:
+            connection.execute(
+                "UPDATE books SET next_section = next_section + 1 WHERE id = ?", (book_id,)
+            )
+            connection.execute(
+                "UPDATE books SET finished_at = ? "
+                "WHERE id = ? AND next_section >= sections AND finished_at IS NULL",
+                (utc_now(), book_id),
+            )
 
     def get_request(self, request_id: int) -> dict[str, Any] | None:
         with self.connect() as connection:

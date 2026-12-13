@@ -6,6 +6,7 @@ from .decide import DecideAction
 from .develop import DevelopAction
 from .experiment import ExperimentAction
 from .publish import PublishAction
+from .read_book import ReadBookAction
 from .reflect import ReflectAction
 from .research import ResearchAction
 from .rest import RestAction
@@ -19,6 +20,7 @@ def get_actions() -> dict[str, StubAction]:
         SeekInspirationAction(),
         StudyArtworkAction(),
         ResearchAction(),
+        ReadBookAction(),
         ReflectAction(),
         ExperimentAction(),
         DevelopAction(),
