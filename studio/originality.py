@@ -25,6 +25,10 @@ from .backends.imagegen import ArtworkPlan
 MIN_SKETCH_NOVELTY = 0.3
 # Uncritiqued drafts are compared too (critiqued works keep a stored fingerprint).
 RECENT_DRAFTS_COMPARED = 5
+# The gate asks "is this different from what I have been making lately?". Comparing
+# with every work ever made would get harder each day until nothing could pass;
+# critique still scores novelty against the whole archive.
+RECENT_WORKS_COMPARED = 20
 RECENT_CHALLENGES_KEY = "recent_challenges"
 CHALLENGE_MEMORY = 8
 OWN_TITLE_LOOKBACK = 30
@@ -113,28 +117,62 @@ def _hex_to_rgb(value: Any) -> tuple[int, int, int] | None:
         return None
 
 
-def pick_canvas_colour(db, rng: random.Random | None = None, candidates: int = 40) -> str:
-    """Choose a background colour far from the backgrounds of recent works.
+def _recent(prior: list[tuple[int, list[float]]]) -> list[tuple[int, list[float]]]:
+    """The newest RECENT_WORKS_COMPARED stored fingerprints (higher id is newer)."""
+    return sorted(prior, key=lambda item: item[0])[-RECENT_WORKS_COMPARED:]
 
-    The background fills most of a small abstract picture, so a small model that
-    keeps reusing the same canvas colour keeps making near-copies. Assigning a
-    distant colour for each sketch breaks that habit up front.
+
+PIXEL_GRID_MODEL = "rgb-grid-8x8-centred"
+# Colours this close to mid-grey have almost no direction, so they compare badly.
+MIN_COLOUR_STRENGTH = 0.25
+CANVAS_COLOUR_SHORTLIST = 8
+
+
+def _channel_sums(vector: list[float]) -> tuple[float, float, float] | None:
+    """Per-channel sums of an 8x8 RGB grid vector (r, g, b interleaved)."""
+    if len(vector) != 8 * 8 * 3:
+        return None
+    return (sum(vector[0::3]), sum(vector[1::3]), sum(vector[2::3]))
+
+
+def pick_canvas_colour(db, rng: random.Random | None = None, candidates: int = 200) -> str:
+    """Choose a canvas colour unlike every earlier work, as the novelty check sees it.
+
+    The background fills most of a small abstract picture, so a model that keeps
+    reusing the same colours keeps making near-copies. Each candidate colour is
+    scored as a plain canvas of that colour against the stored fingerprints of
+    all past works (and the backgrounds of recent drafts), using the same centred
+    pixel-grid measure as the novelty check, and the most distinct one is chosen.
     """
     rng = rng or random.Random()
-    used = [
-        rgb
-        for artwork in db.list_artworks(limit=CANVAS_COLOUR_LOOKBACK)
-        if (rgb := _hex_to_rgb((artwork["params"].get("plan") or {}).get("background")))
+    references = [
+        sums for _, vector in _recent(db.artwork_embeddings(PIXEL_GRID_MODEL))
+        if (sums := _channel_sums(vector)) is not None
     ]
-    best_colour, best_distance = None, -1.0
+    for artwork in db.list_artworks(limit=CANVAS_COLOUR_LOOKBACK):
+        rgb = _hex_to_rgb((artwork["params"].get("plan") or {}).get("background"))
+        if rgb:  # a recent draft without a fingerprint: compare its background
+            references.append(tuple(64 * (value / 255 - 0.5) for value in rgb))
+    scored: list[tuple[float, tuple[int, ...]]] = []
     for _ in range(candidates):
         colour = tuple(rng.randrange(256) for _ in range(3))
-        distance = min(
-            (math.dist(colour, rgb) for rgb in used), default=float("inf")
-        )
-        if distance > best_distance:
-            best_colour, best_distance = colour, distance
-    return "#{:02x}{:02x}{:02x}".format(*best_colour)
+        centred = [value / 255 - 0.5 for value in colour]
+        strength = math.sqrt(sum(value * value for value in centred))
+        if strength < MIN_COLOUR_STRENGTH:
+            continue
+        nearest = -1.0
+        for sums in references:
+            norm = math.sqrt(sum(value * value for value in sums)) or 1.0
+            cosine = sum(c * t for c, t in zip(centred, sums)) / (strength * norm)
+            nearest = max(nearest, cosine)
+        scored.append((-nearest if references else 0.0, colour))
+    if not scored:
+        return "#2850c8"
+    # Pick among the most distinct few, so successive sketches do not all land on
+    # the single best hue.
+    scored.sort(reverse=True)
+    colour = rng.choice(scored[:CANVAS_COLOUR_SHORTLIST])[1]
+    return "#{:02x}{:02x}{:02x}".format(*colour)
 
 
 def own_recent_titles(db) -> list[str]:
@@ -213,7 +251,7 @@ def plan_novelty(plan: ArtworkPlan, ctx: dict[str, Any]) -> tuple[float, dict[st
     db = ctx["db"]
     embedder = ctx["get_image_embedder"]()
     ensure_artwork_embeddings(ctx, embedder)
-    prior = db.artwork_embeddings(embedder.model_name)
+    prior = _recent(db.artwork_embeddings(embedder.model_name))
     known = {artwork_id for artwork_id, _ in prior}
     project_root = Path(ctx["project_root"]).resolve()
     for draft in db.uncritiqued_artworks(limit=RECENT_DRAFTS_COMPARED):

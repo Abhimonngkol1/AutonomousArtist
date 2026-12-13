@@ -24,8 +24,10 @@ from .textsim import similarity, stem_similarity
 
 # What the artist can actually do, so it can tell when something is beyond it.
 MY_ABILITIES = (
-    "I draw by listing flat-colour shapes (lines, rectangles, ellipses, polygons) on a "
-    "512x512 canvas, with no brushes, gradients, textures, transparency, or photos. "
+    "I paint by listing shapes on a 512x512 canvas: lines, rectangles, ellipses, "
+    "polygons, smooth curves and blobs, tapered brush strokes, linear gradients and "
+    "radial glows, each with optional transparency and blur; I have no textures, "
+    "photos, or per-pixel painting. "
     "I can browse open-access museum collections (Met, Cleveland), look at an image "
     "with a small vision model, read Wikipedia summaries, read art books from my "
     "library, and critique my own work."
@@ -33,10 +35,8 @@ MY_ABILITIES = (
 
 # What the caretaker could add, as the artist would ask for it.
 MISSING_ABILITIES: dict[str, str] = {
-    "gradients": "Let me paint gradients or soft blends between colours",
-    "textures": "Let me use textures or brush strokes",
-    "transparency": "Let me draw semi-transparent shapes that show what is underneath",
-    "curves": "Let me draw smooth curves (arcs or curved paths)",
+    "textures": "Let me paint with textures (paper, canvas, noise, hatching)",
+    "pixel_painting": "Let me render my sketches in detail, pixel by pixel",
     "bigger_canvas": "Give me a bigger or differently shaped canvas",
     "better_eyes": "Give me a better vision model to look at images",
     "better_mind": "Give me a better language model to think with",
@@ -46,10 +46,8 @@ MISSING_ABILITIES: dict[str, str] = {
 }
 MissingAbility = Literal[
     "none",
-    "gradients",
     "textures",
-    "transparency",
-    "curves",
+    "pixel_painting",
     "bigger_canvas",
     "better_eyes",
     "better_mind",

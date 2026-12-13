@@ -11,7 +11,6 @@ from ..originality import (
     pick_challenge,
     plan_novelty,
     recent_work_summaries,
-    reject_own_title,
     unused_title,
 )
 from ..library import take_practice_exercise
@@ -46,11 +45,9 @@ class ExperimentAction(StubAction):
         measured: dict[str, Any] = {}
 
         def must_be_new(plan, final_attempt: bool = False):
-            if final_attempt:
-                # The picture matters more than the name: on the last try a reused
-                # title is numbered rather than wasting the whole sketch.
-                plan = plan.model_copy(update={"title": unused_title(plan.title, own_titles)})
-            reject_own_title(plan.title, own_titles)
+            # The picture matters more than the name: a reused title is numbered
+            # rather than wasting a try (the novelty check guards the picture).
+            plan = plan.model_copy(update={"title": unused_title(plan.title, own_titles)})
             novelty, nearest = plan_novelty(plan, ctx)
             measured["novelty"] = novelty
             if novelty < MIN_SKETCH_NOVELTY and nearest is not None:

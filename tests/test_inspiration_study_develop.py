@@ -901,7 +901,7 @@ def asking_reflection(**fields):
     return reply
 
 
-GRADIENTS = {"missing_ability": "gradients", "missing_detail": "I wanted soft glowing light."}
+GRADIENTS = {"missing_ability": "textures", "missing_detail": "I wanted soft glowing light."}
 
 
 def test_reflection_asks_for_an_ability_from_the_menu(studio_root: Path) -> None:
@@ -913,13 +913,13 @@ def test_reflection_asks_for_an_ability_from_the_menu(studio_root: Path) -> None
 
     [request] = scheduler.db.list_requests()
     assert request["kind"] == "ability"
-    assert request["ask"] == "Let me paint gradients or soft blends between colours"
+    assert request["ask"] == "Let me paint with textures (paper, canvas, noise, hatching)"
     assert "soft glowing light" in request["why"]
     assert request["status"] == "open" and request["source"] == "reflection"
     [filed] = last_event(scheduler)["result"]["data"]["improvement_request"]
     assert filed["result"] == "new request"
     prompt = json.loads([r for r in llm.requests if r.get("task") == "reflection"][-1]["user_prompt"])
-    assert "flat-colour shapes" in prompt["my_abilities"]
+    assert "brush strokes" in prompt["my_abilities"]
 
 
 def test_the_same_need_is_counted_not_asked_again(studio_root: Path) -> None:
@@ -928,7 +928,7 @@ def test_the_same_need_is_counted_not_asked_again(studio_root: Path) -> None:
     scheduler.run_tick(force_action="experiment")
     scheduler.run_tick(force_action="reflect")
     llm.overrides["reflection"] = asking_reflection(
-        missing_ability="gradients", missing_detail="A sunset needs a smooth sky."
+        missing_ability="textures", missing_detail="A sunset needs a smooth sky."
     )
     scheduler.run_tick(force_action="critique")
     scheduler.run_tick(force_action="reflect")
@@ -1025,7 +1025,7 @@ def test_research_beyond_the_artists_tools_files_a_request(studio_root: Path) ->
     def research_reply(ctx):
         data = json.loads(stub.generate(ctx))
         return json.dumps({**data, "can_apply_with_my_abilities": "no",
-                           "missing_ability": "gradients",
+                           "missing_ability": "textures",
                            "missing_detail": "Sfumato needs soft blended edges."})
 
     llm.overrides["research"] = research_reply
@@ -1033,7 +1033,7 @@ def test_research_beyond_the_artists_tools_files_a_request(studio_root: Path) ->
 
     [request] = scheduler.db.list_requests()
     assert request["source"] == "research" and "Sfumato" in request["why"]
-    assert request["ask"] == "Let me paint gradients or soft blends between colours"
+    assert request["ask"] == "Let me paint with textures (paper, canvas, noise, hatching)"
 
 
 def test_a_missing_ability_is_ignored_when_the_artist_says_it_can_apply_it(studio_root: Path) -> None:
@@ -1041,7 +1041,7 @@ def test_a_missing_ability_is_ignored_when_the_artist_says_it_can_apply_it(studi
     stub = StubLLM()
     llm.overrides["research"] = lambda ctx: json.dumps({
         **json.loads(stub.generate(ctx)), "can_apply_with_my_abilities": "yes",
-        "missing_ability": "gradients",
+        "missing_ability": "textures",
     })
     scheduler.run_tick(force_action="research", action_params={"query": "sfumato"})
     assert scheduler.db.list_requests() == []

@@ -307,8 +307,23 @@ image similarity.
 ## Phase 3: local sketch creation
 
 The Pillow canvas backend converts a validated drawing plan into a 512×512 PNG.
-It is a free procedural sketcher, not a diffusion image model; it does not
-download model weights or require a GPU. When the LLM is a real backend, it
+It is a free procedural painter, not a diffusion image model; it does not
+download model weights or require a GPU. A plan is data, not code: a background
+colour and up to 64 operations painted back to front. Besides hard-edged
+`line`, `rectangle`, `ellipse` and `polygon`, the artist has painterly kinds:
+
+- `curve`: a smooth line through its points (contours, stems, hair, water);
+- `blob`: a closed smooth shape through its points (hills, clouds, leaves, bodies);
+- `stroke`: a tapered brush mark with bristle lines;
+- `gradient`: a box where `fill` fades into `fill2` (`direction` down, up, right,
+  left, or diagonal), for skies and light;
+- `glow`: an ellipse with `fill` at the centre fading out (or into `fill2`), for
+  light sources and rounded shading;
+- on any operation, `opacity` (0.05-1) for glazing, shadow, and mist, and `blur`
+  (0-24) for soft edges, atmosphere, and depth.
+
+Small slips are repaired rather than rejected: a shape given only an `outline`
+colour is filled with it, and a box with extra points uses the box around them. When the LLM is a real backend, it
 composes drawing instructions from your direction, the latest artistic
 statement, relevant memories, and recent study notes. The default stub LLM
 returns a fixed example plan for offline tests.
@@ -427,12 +442,15 @@ embedder are re-fingerprinted automatically.)
 for eight sketches, plus a summary of the studio's recent works it must differ
 from. Before a sketch is saved it is rendered and compared with past works and
 recent drafts; if its novelty is below 0.3 the model is told which work it
-resembles and tries again (three attempts). Each sketch is also given a canvas
-colour far from the backgrounds of recent works, because a small model tends to
-reuse the same background, and the background is most of an abstract picture.
-A sketch may not reuse one of the studio's recent titles; on the last attempt a
-reused title is numbered ("... II") instead of throwing the sketch away. If every
-attempt fails, the event error lists why each try was rejected.
+resembles and tries again (three attempts). The gate compares with the 20 most
+recent works: comparing with every work ever made would get harder each day until
+nothing could pass (critique still scores novelty against the whole archive).
+Each sketch is also given a canvas colour, chosen as the colour a plain canvas of
+which would be most novel against those recent works by the same measure; a
+full-canvas gradient or rectangle starts from it too, because a small model
+tends to paint the same backdrop every time. A reused title is numbered
+("... II") rather than wasting a try. If every attempt fails, the event error
+lists why each try was rejected.
 
 ### Behaviour rules
 

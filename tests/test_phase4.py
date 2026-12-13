@@ -492,3 +492,39 @@ def test_unused_title_counts_up() -> None:
 
     assert unused_title("Dawn", []) == "Dawn"
     assert unused_title("Dawn", ["dawn", "Dawn II", "Dawn III"]) == "Dawn IV"
+
+
+def test_canvas_colour_is_unlike_recent_works_as_the_novelty_check_sees_it(studio_root: Path) -> None:
+    import tempfile
+
+    from PIL import Image
+
+    from studio.backends.image_embedding import PixelGridEmbedder
+    from studio.originality import RECENT_WORKS_COMPARED, novelty_score, pick_canvas_colour
+
+    scheduler = make_scheduler(studio_root)
+    embedder = PixelGridEmbedder()
+    folder = Path(tempfile.mkdtemp())
+    # Many solid colour fields, like the studio's early work.
+    rng = random.Random(3)
+    for index in range(RECENT_WORKS_COMPARED + 10):
+        colour = tuple(rng.randrange(256) for _ in range(3))
+        path = folder / f"{index}.png"
+        Image.new("RGB", (64, 64), colour).save(path)
+        artwork_id = scheduler.db.add_artwork(
+            parent_id=None, path=str(path), prompt="", params={"plan": {}}, stage="sketch"
+        )
+        scheduler.db.add_artwork_embedding(artwork_id, embedder.embed(path), embedder.model_name)
+    prior = sorted(scheduler.db.artwork_embeddings(embedder.model_name))[-RECENT_WORKS_COMPARED:]
+
+    def canvas_novelty(colour) -> float:
+        path = folder / "candidate.png"
+        Image.new("RGB", (64, 64), colour).save(path)
+        return novelty_score(embedder.embed(path), prior)[0]
+
+    # The picked colour beats nearly every random colour (the old picker's way).
+    baseline = sorted(
+        canvas_novelty(tuple(rng.randrange(256) for _ in range(3))) for _ in range(100)
+    )
+    for seed in range(5):
+        assert canvas_novelty(pick_canvas_colour(scheduler.db, random.Random(seed))) >= baseline[85]
