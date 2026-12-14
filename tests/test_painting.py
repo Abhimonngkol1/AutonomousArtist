@@ -123,3 +123,45 @@ def test_the_canvas_colour_reaches_a_backdrop_gradient() -> None:
     assert painted.background == "#3366aa"
     assert painted.operations[0].fill == "#3366aa" and painted.operations[0].fill2 == "#202020"
     assert painted.operations[1].fill == "#e0e0e0"  # a small shape keeps its colour
+
+
+def _fit_plan(operations):
+    from studio.backends.imagegen import ArtworkPlan
+
+    return ArtworkPlan.model_validate(
+        {"title": "T", "artist_note": "n", "composition": "c", "background": "#101010",
+         "operations": operations}
+    )
+
+
+def test_pixel_coordinates_are_scaled_to_the_grid() -> None:
+    from studio.actions.artwork_generation import fit_to_canvas
+
+    plan = fit_to_canvas(_fit_plan([
+        {"kind": "ellipse", "points": [[0, 0], [512, 512]], "fill": "#ff0000"},
+    ]))
+    assert [list(p) for p in plan.operations[0].points] == [[0, 0], [1000, 1000]]
+
+
+def test_shapes_crammed_at_the_top_are_spread_down_but_backdrops_stay() -> None:
+    from studio.actions.artwork_generation import fit_to_canvas
+
+    plan = fit_to_canvas(_fit_plan([
+        {"kind": "gradient", "points": [[0, 0], [1000, 1000]], "fill": "#000000", "fill2": "#ffffff"},
+        {"kind": "ellipse", "points": [[100, 50], [900, 300]], "fill": "#ff0000"},
+        {"kind": "rectangle", "points": [[200, 300], [800, 500]], "fill": "#00ff00"},
+    ]))
+    assert [list(p) for p in plan.operations[0].points] == [[0, 0], [1000, 1000]]
+    ys = [p[1] for op in plan.operations[1:] for p in op.points]
+    assert min(ys) == 50 and max(ys) == 940
+    assert [p[0] for p in plan.operations[1].points] == [100, 900]  # x untouched
+
+
+def test_a_balanced_plan_is_left_alone() -> None:
+    from studio.actions.artwork_generation import fit_to_canvas
+
+    plan = _fit_plan([
+        {"kind": "ellipse", "points": [[100, 100], [400, 400]], "fill": "#ff0000"},
+        {"kind": "rectangle", "points": [[600, 600], [900, 900]], "fill": "#00ff00"},
+    ])
+    assert fit_to_canvas(plan) is plan

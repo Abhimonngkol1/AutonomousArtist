@@ -106,6 +106,66 @@ def _study_takeaways(notes: dict[str, Any]) -> dict[str, Any]:
 BACKGROUND_COVERAGE = 0.6
 
 
+# A small model often draws in 0-512 "pixel" coordinates on the 0-1000 grid, or
+# crams every shape into the top half. Both leave most of the picture empty.
+PIXEL_SCALE_LIMIT = 520
+CROWDED_HALF = 560
+FIT_MARGIN = 60
+
+
+def _covers_canvas(operation) -> bool:
+    if operation.kind not in {"rectangle", "gradient"}:
+        return False
+    (x1, y1), (x2, y2) = operation.points[0], operation.points[-1]
+    return abs(x2 - x1) * abs(y2 - y1) >= BACKGROUND_COVERAGE * 1000 * 1000
+
+
+def _remap(operations, axis: int, lo: int, hi: int, new_lo: int, new_hi: int, skip):
+    scale = (new_hi - new_lo) / max(hi - lo, 1)
+    out = []
+    for operation in operations:
+        if skip(operation):
+            out.append(operation)
+            continue
+        points = []
+        for point in operation.points:
+            value = round(new_lo + (point[axis] - lo) * scale)
+            value = min(1000, max(0, value))
+            points.append((value, point[1]) if axis == 0 else (point[0], value))
+        out.append(operation.model_copy(update={"points": points}))
+    return out
+
+
+def fit_to_canvas(plan: ArtworkPlan) -> ArtworkPlan:
+    """Spread a plan over the whole canvas when the model used too little of it.
+
+    Coordinates that all stay below ~512 are taken as pixel coordinates and scaled
+    to the 0-1000 grid. Then, if every shape other than a full-canvas backdrop sits
+    in one half (say all above the middle), that axis is stretched to fill the
+    canvas, keeping the shapes' order and the edge they started from.
+    """
+    operations = list(plan.operations)
+    every = [value for op in operations for point in op.points for value in point]
+    if every and 200 <= max(every) <= PIXEL_SCALE_LIMIT:
+        operations = _remap(operations, 0, 0, 512, 0, 1000, lambda op: False)
+        operations = _remap(operations, 1, 0, 512, 0, 1000, lambda op: False)
+    content = [op for op in operations if not _covers_canvas(op)]
+    for axis in (0, 1):
+        values = [point[axis] for op in content for point in op.points]
+        if len(values) < 2:
+            continue
+        lo, hi = min(values), max(values)
+        if hi - lo < 100:
+            continue  # a single small motif is left where it is
+        if hi <= CROWDED_HALF:
+            operations = _remap(operations, axis, lo, hi, lo, 1000 - FIT_MARGIN, _covers_canvas)
+        elif lo >= 1000 - CROWDED_HALF:
+            operations = _remap(operations, axis, lo, hi, FIT_MARGIN, hi, _covers_canvas)
+    if operations == list(plan.operations):
+        return plan
+    return plan.model_copy(update={"operations": operations})
+
+
 def apply_canvas_colour(plan: ArtworkPlan, colour: str) -> ArtworkPlan:
     """Use the assigned canvas colour as the background, and for a backdrop shape.
 
@@ -237,8 +297,11 @@ def compose_artwork_plan(
     system_prompt = (
         "Create original artwork as a JSON drawing plan, not executable code. Return only "
         "an object with title, artist_note, composition, background, and operations. "
-        "Operations are painted in order, back to front, on a 512-pixel canvas; points "
-        "are integer [x,y] pairs from 0 to 1000 (y grows downward). Kinds: "
+        "Operations are painted in order, back to front, on a square canvas. Points "
+        "are integer [x,y] pairs on a 1000 by 1000 grid: [0,0] is the top-left corner, "
+        "[500,500] the centre, [1000,1000] the bottom-right corner. Use the whole "
+        "canvas, including the lower half (y 500-1000), and place the main shapes with "
+        "intent rather than all along the top. Kinds: "
         "gradient (two corner points; fill fades into fill2 in direction down, up, right, "
         "left or diagonal) for skies, light, and backgrounds; "
         "glow (two corner points of an ellipse; fill at the centre fading out, or into "
@@ -315,7 +378,7 @@ def compose_artwork_plan(
             last_error = "Model drawing plan exceeded the response-size limit."
             continue
         try:
-            plan = ArtworkPlan.model_validate_json(raw_plan)
+            plan = fit_to_canvas(ArtworkPlan.model_validate_json(raw_plan))
             if canvas_colour:
                 plan = apply_canvas_colour(plan, canvas_colour)
             reject_living_artist_names(
