@@ -87,6 +87,7 @@ const busy = () => Boolean(status && (status.job || status.loop.running));
 const loaders = {
   studio: loadActions,
   artworks: loadArtworks,
+  progress: loadProgress,
   activity: loadEvents,
   diary: loadDiary,
   memory: async () => {},
@@ -560,3 +561,131 @@ guarded(async () => {
   if (location.hash.length > 1) showTab(location.hash.slice(1));
 });
 setInterval(poll, 2000);
+
+
+// ---------- progress ----------
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function svg(tag, attrs = {}, ...children) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === undefined || value === null) continue;
+    if (key === "text") node.textContent = value;
+    else node.setAttribute(key, value);
+  }
+  children.flat().forEach((child) => child && node.append(child));
+  return node;
+}
+
+function statTile(label, value, note) {
+  return el("div", { class: "stat" },
+    el("div", { class: "stat-label", text: label }),
+    el("div", { class: "stat-value", text: value }),
+    note && el("div", { class: "stat-note", text: note }));
+}
+
+function rollingAverage(values, size) {
+  return values.map((_, i) => {
+    const window = values.slice(Math.max(0, i - size + 1), i + 1);
+    return window.reduce((a, b) => a + b, 0) / window.length;
+  });
+}
+
+// One measure per chart: dots for each work, a line for the running average,
+// and a tooltip on hover. yMin/yMax fix the scale so charts are comparable over time.
+function scoreChart(points, { yMin, yMax, yTicks, format, averageLabel }) {
+  const width = 760, height = 240, left = 40, right = 96, top = 14, bottom = 28;
+  const plotW = width - left - right, plotH = height - top - bottom;
+  const x = (i) => left + (points.length < 2 ? plotW / 2 : (i / (points.length - 1)) * plotW);
+  const y = (v) => top + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
+  const chart = svg("svg", { viewBox: `0 0 ${width} ${height}`, class: "chart", role: "img" });
+  for (const tick of yTicks) {
+    chart.append(svg("line", { x1: left, x2: left + plotW, y1: y(tick), y2: y(tick), class: "grid" }),
+      svg("text", { x: left - 8, y: y(tick) + 4, class: "axis", "text-anchor": "end", text: format(tick) }));
+  }
+  const average = rollingAverage(points.map((p) => p.value), 5);
+  chart.append(svg("polyline", {
+    class: "avg-line",
+    points: average.map((v, i) => `${x(i)},${y(v)}`).join(" "),
+  }));
+  const last = points.length - 1;
+  chart.append(svg("text", {
+    x: x(last) + 10, y: y(average[last]) + 4, class: "line-label", text: `${averageLabel} ${format(average[last])}`,
+  }));
+  points.forEach((p, i) => chart.append(svg("circle", { cx: x(i), cy: y(p.value), r: 4, class: "dot" })));
+  chart.append(svg("text", { x: left, y: height - 6, class: "axis", text: "oldest" }),
+    svg("text", { x: left + plotW, y: height - 6, class: "axis", "text-anchor": "end", text: "newest" }));
+
+  const marker = svg("circle", { r: 6, class: "hover-dot", visibility: "hidden" });
+  chart.append(marker);
+  const tip = el("div", { class: "chart-tip hidden" });
+  chart.addEventListener("mousemove", (event) => {
+    const box = chart.getBoundingClientRect();
+    const px = ((event.clientX - box.left) / box.width) * width;
+    const i = Math.max(0, Math.min(last, Math.round(((px - left) / plotW) * last)));
+    const p = points[i];
+    marker.setAttribute("cx", x(i)); marker.setAttribute("cy", y(p.value)); marker.setAttribute("visibility", "visible");
+    tip.textContent = `#${p.id} ${p.title}: ${format(p.value)} (average ${format(average[i])})`;
+    tip.classList.remove("hidden");
+    tip.style.left = `${Math.min(box.width - 220, Math.max(0, (x(i) / width) * box.width - 110))}px`;
+  });
+  chart.addEventListener("mouseleave", () => { marker.setAttribute("visibility", "hidden"); tip.classList.add("hidden"); });
+  return el("div", { class: "chart-wrap" }, chart, tip);
+}
+
+function barList(counts) {
+  const entries = Object.entries(counts);
+  const most = Math.max(1, ...entries.map(([, n]) => n));
+  return el("div", { class: "bars" }, entries.map(([name, n]) =>
+    el("div", { class: "bar-row", title: `${name}: ${n}` },
+      el("span", { class: "bar-name", text: name.replace("_", " ") }),
+      el("span", { class: "bar-track" }, el("span", { class: "bar", style: `width:${(n / most) * 100}%` })),
+      el("span", { class: "bar-value", text: String(n) }))));
+}
+
+function table(headers, rows) {
+  return el("table", { class: "data" },
+    el("thead", {}, el("tr", {}, headers.map((h) => el("th", { text: h })))),
+    el("tbody", {}, rows.map((row) => el("tr", {}, row.map((cell) => el("td", { text: cell ?? "–" }))))));
+}
+
+async function loadProgress() {
+  const r = await api.get("/api/progress");
+  const s = r.summary;
+  const view = $("progressView");
+  view.replaceChildren();
+  const fmt1 = (v) => (v === null || v === undefined ? "–" : Number(v).toFixed(1));
+  const change = s.recent_score !== null && s.earlier_score !== null
+    ? `${s.recent_score >= s.earlier_score ? "up" : "down"} from ${fmt1(s.earlier_score)} in the ${s.window} before`
+    : "not enough critiques yet to compare";
+  const intent = s.intent_judged
+    ? `${Math.round((s.intent_yes / s.intent_judged) * 100)}% yes`
+    : "–";
+  view.append(el("div", { class: "stats" },
+    statTile(`Critique score, last ${s.window} works`, fmt1(s.recent_score), change),
+    statTile("Viewer saw what was meant", intent,
+      s.intent_judged ? `${s.intent_partly} partly, ${s.intent_no} no, of the last ${s.intent_judged} judged` : "judged from new critiques on"),
+    statTile("Your ratings", `👍 ${s.liked}  👎 ${s.disliked}`, "rate works in the Artworks tab"),
+    statTile("Works made", String(s.works_made), `${s.critiqued} critiqued`)));
+
+  const scored = r.works.filter((w) => w.overall !== null).map((w) => ({ ...w, value: w.overall }));
+  const novel = r.works.filter((w) => w.novelty !== null).map((w) => ({ ...w, value: w.novelty }));
+  view.append(el("div", { class: "card" }, el("h2", { text: "Critique score per work (out of 10)" }),
+    scored.length ? scoreChart(scored, { yMin: 0, yMax: 10, yTicks: [0, 2.5, 5, 7.5, 10], format: fmt1, averageLabel: "avg of 5" })
+      : el("p", { class: "muted", text: "No critiques yet." })));
+  view.append(el("div", { class: "card" }, el("h2", { text: "Novelty per work (0 = a copy of earlier work, 1 = unlike anything before)" }),
+    novel.length ? scoreChart(novel, { yMin: 0, yMax: 1, yTicks: [0, 0.25, 0.5, 0.75, 1], format: (v) => Number(v).toFixed(2), averageLabel: "avg of 5" })
+      : el("p", { class: "muted", text: "No critiques yet." })));
+  view.append(el("div", { class: "card" }, el("h2", { text: `What it chose to do, last ${r.actions.days} days` }),
+    Object.keys(r.actions.counts).length ? barList(r.actions.counts) : el("p", { class: "muted", text: "Nothing yet." })));
+  view.append(el("div", { class: "card" }, el("h2", { text: "Series" }),
+    r.series.length
+      ? table(["Theme", "Status", "Works", "First score", "Last score"],
+        r.series.map((x) => [x.theme, x.status, `${x.works}/${x.planned}`, fmt1(x.first_score), fmt1(x.last_score)]))
+      : el("p", { class: "muted", text: "No series yet." })));
+  view.append(el("div", { class: "card" }, el("h2", { text: "Layouts" }),
+    r.layouts.length
+      ? table(["Layout", "Works", "Average score", "👍", "👎"],
+        r.layouts.map((x) => [x.name, String(x.works), fmt1(x.average_score), String(x.liked), String(x.disliked)]))
+      : el("p", { class: "muted", text: "No works with a layout yet." })));
+}

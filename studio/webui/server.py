@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from ..actions.research import read_research_queue
 from ..library import reading_status
+from ..progress import progress_report
 from ..series import series_progress
 from ..db import REQUEST_STATUSES
 from ..backends.llm import StubLLM, create_llm_backend
@@ -227,6 +228,9 @@ class StudioApp:
         if artwork is None:
             raise NotFound(f"artwork {artwork_id}")
         return self._artwork_view(artwork, db)
+
+    def progress(self) -> dict[str, Any]:
+        return progress_report(self._scheduler().db)
 
     def events(self, limit: int) -> list[dict[str, Any]]:
         db = self._scheduler().db
@@ -444,6 +448,8 @@ class Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: app.artwork(int(match.group(1))))
         elif path == "/api/events":
             self._dispatch(lambda: app.events(_int(query, "limit", 100)))
+        elif path == "/api/progress":
+            self._dispatch(app.progress)
         elif path == "/api/diary":
             self._dispatch(lambda: app.diary(_int(query, "limit", 100)))
         elif path == "/api/memory":

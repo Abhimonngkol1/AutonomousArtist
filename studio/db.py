@@ -827,6 +827,16 @@ class Database:
             ).fetchall()
         return [self._decode_artwork(row) for row in rows]
 
+    def action_counts_since(self, timestamp: str) -> dict[str, int]:
+        """How often each action ran since a moment, most frequent first."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT action, COUNT(*) AS n FROM events WHERE ts >= ? "
+                "GROUP BY action ORDER BY n DESC",
+                (timestamp,),
+            ).fetchall()
+        return {row["action"]: int(row["n"]) for row in rows}
+
     def list_artworks(self, limit: int = 20) -> list[dict[str, Any]]:
         """Return the most recent artworks in chronological order."""
         return list(reversed(self._query_artworks("1 = 1", (), limit)))
