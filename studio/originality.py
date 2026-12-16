@@ -194,12 +194,33 @@ def recent_work_summaries(db, limit: int = 5) -> list[dict[str, Any]]:
         summaries.append(
             {
                 "title": plan.get("title"),
+                "subject": plan.get("subject") or None,
                 "background": plan.get("background"),
                 "composition": str(plan.get("composition") or "")[:200],
                 "shapes": sorted({str(op.get("kind")) for op in operations if isinstance(op, dict)}),
             }
         )
     return summaries
+
+
+def recent_subjects(db, limit: int = 20) -> list[str]:
+    """The subjects of the studio's latest works, newest first."""
+    subjects = []
+    for artwork in db.list_artworks(limit=limit):
+        subject = str((artwork["params"].get("plan") or {}).get("subject") or "").strip()
+        if subject:
+            subjects.append(subject)
+    return subjects
+
+
+def reject_recent_subject(subject: str, own_subjects: list[str]) -> None:
+    """Refuse to paint again a subject the studio painted recently."""
+    normalized = " ".join(subject.casefold().split())
+    for used in own_subjects:
+        if normalized and normalized == " ".join(used.casefold().split()):
+            raise ValueError(
+                f"you recently painted '{used[:120]}'; choose a different subject"
+            )
 
 
 def reject_own_title(title: str, own_titles: list[str]) -> None:

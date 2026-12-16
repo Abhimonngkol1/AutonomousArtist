@@ -13,6 +13,7 @@ from PIL import Image
 from pydantic import ValidationError
 
 from ..caretaker import caretaker_taste
+from ..improvement_requests import schema_requiring
 from ..layouts import check_layout, describe_layout
 from ..backends.imagegen import MAX_PLAN_OPERATIONS, ArtworkPlan, DrawingOperation
 from ..safety import quote_untrusted_text, sanitize_untrusted_text
@@ -103,6 +104,8 @@ def describe_picture(plan: dict[str, Any]) -> dict[str, Any]:
         )
     return {
         "title": plan.get("title"),
+        "subject": plan.get("subject") or None,
+        "medium": plan.get("medium") or None,
         "composition": plan.get("composition"),
         "background": plan.get("background"),
         "shapes_bottom_to_top": shapes,
@@ -246,6 +249,22 @@ def apply_canvas_colour(plan: ArtworkPlan, colour: str) -> ArtworkPlan:
     return plan.model_copy(update={"background": colour, "operations": operations})
 
 
+def _settle_subject(plan: ArtworkPlan, parent_plan: dict[str, Any] | None) -> ArtworkPlan:
+    """A revision that leaves subject or medium blank keeps its parent's.
+
+    (The reply schema requires both, so a blank one is rare; a new work without
+    a subject is painted from its title and composition instead.)
+    """
+    if parent_plan is None:
+        return plan
+    update = {
+        key: str(parent_plan.get(key) or "")
+        for key in ("subject", "medium")
+        if not getattr(plan, key)
+    }
+    return ArtworkPlan.model_validate({**plan.model_dump(mode="json"), **update}) if update else plan
+
+
 def compose_artwork_plan(
     direction: str,
     stage: str,
@@ -370,7 +389,15 @@ def compose_artwork_plan(
         )
     system_prompt = (
         "Create original artwork as a JSON drawing plan, not executable code. Return only "
-        "an object with title, artist_note, composition, background, and operations. "
+        "an object with title, subject, medium, artist_note, composition, background, and "
+        "operations. First decide, freely and fresh for this work, what the picture SHOWS: "
+        "subject is one concrete, recognisable scene in plain words, with who or what is "
+        "in it and where (for example 'a fisherman mending nets on a quiet pier at dawn' "
+        "or 'two crows arguing on a snowy fence'), never an abstract idea, mood, or "
+        "pattern. medium is how you make it (for example 'ink sketch', 'watercolour', "
+        "'charcoal drawing', 'oil painting', 'linocut'). A painter will paint the subject "
+        "in that medium; your operations are the underdrawing that gives it its layout "
+        "and colours, so place large shapes where the subject's main parts go. "
         "Operations are painted in order, back to front, on a square canvas. Points "
         "are integer [x,y] pairs on a 1000 by 1000 grid: [0,0] is the top-left corner, "
         "[500,500] the centre, [1000,1000] the bottom-right corner. Use the whole "
@@ -428,11 +455,12 @@ def compose_artwork_plan(
             "canvas, which stays exactly as it is. In operations return ONLY the NEW "
             "shapes you paint on top of it. Add at least three, including at least one large "
             "filled shape, that act on feedback_on_parent and add depth, light, or detail. "
-            "You may change the background colour. Give the revision its own title."
+            "You may change the background colour. Keep the subject of picture_so_far "
+            "(you may add to it or change its medium). Give the revision its own title."
         )
     elif parent_plan is not None:
         system_prompt += (
-            " This is a REVISION of parent_plan. Keep its core subject, but make clear, "
+            " This is a REVISION of parent_plan. Keep its subject, but make clear, "
             "visible improvements: act on feedback_on_parent if present, add detail and "
             "depth with extra operations, and adjust colours or composition where they "
             "are weak. Change or add at least three operations; never return the parent "
@@ -448,7 +476,7 @@ def compose_artwork_plan(
             "task": "artwork_plan",
             "artwork_stage": stage,
             "response_format": "json",
-            "response_schema": ArtworkPlan.model_json_schema(),
+            "response_schema": schema_requiring(ArtworkPlan, "subject", "medium"),
             "system_prompt": system_prompt,
             "user_prompt": json.dumps(request_data, ensure_ascii=False),
         }
@@ -467,6 +495,7 @@ def compose_artwork_plan(
             continue
         try:
             plan = ArtworkPlan.model_validate_json(raw_plan)
+            plan = _settle_subject(plan, parent_plan)
             if add_to_parent and parent_plan is not None:
                 plan = paint_onto_parent(parent_plan, plan)
             plan = fit_to_canvas(plan)
@@ -479,7 +508,7 @@ def compose_artwork_plan(
                 check_layout(plan, layout)
             reject_living_artist_names(
                 " ".join(
-                    [plan.title, plan.artist_note, plan.composition]
+                    [plan.title, plan.subject, plan.medium, plan.artist_note, plan.composition]
                 ),
                 blocklist,
             )

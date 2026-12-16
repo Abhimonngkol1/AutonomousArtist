@@ -18,11 +18,14 @@ class DiffusionConfig(BaseModel):
     lora: str = "latent-consistency/lcm-lora-sdv1-5"
     # The weights file inside the LoRA repository (needed to load it offline).
     lora_weight_name: str = "pytorch_lora_weights.safetensors"
-    # How much the model may change the sketch: 0 keeps it, 1 ignores it.
-    strength: float = Field(default=0.55, ge=0.1, le=0.95)
+    # How much the model may change the sketch: 0 keeps it, 1 ignores it. High
+    # enough that it paints the artist's subject, with the sketch guiding only
+    # layout and colour; at 0.55 it kept the flat shapes and drew nothing.
+    strength: float = Field(default=0.8, ge=0.1, le=0.95)
     steps: int = Field(default=6, ge=1, le=50)
     guidance: float = Field(default=1.5, ge=0, le=15)
-    # Added to every prompt; the artist's title and composition come first.
+    # Added to the prompt of older plans without a subject (newer plans name
+    # their own medium); the artist's title and composition come first.
     style: str = "painterly illustration, rich light and shadow, detailed brushwork"
     negative: str = "text, letters, watermark, signature, blurry, deformed"
     # auto: half precision, falling back to full precision if it paints black

@@ -562,10 +562,15 @@ Selborne*, Whitman's *Leaves of Grass*, and Thoreau's *Walden*.
 
 ### Painting with a local diffusion model
 
-With `image: diffusers`, every work is painted, not just drawn. The artist
-still composes each picture as a drawing plan, rendered as a flat sketch. A
-local Stable Diffusion 1.5 model then paints over that sketch (img2img), keeping
-its layout and colours and adding texture, light, and brushwork. The sketch is
+With `image: diffusers`, every work is painted, not just drawn. For each new
+work the artist freely chooses a concrete `subject` (what the picture shows, such
+as "two crows arguing on a snowy fence") and a `medium` (such as "ink sketch" or
+"watercolour"), then composes a drawing plan, rendered as a flat sketch, as the
+underdrawing. A local Stable Diffusion 1.5 model paints the subject in that
+medium over the sketch (img2img); the sketch sets the layout and colours. A
+subject painted in the last 20 works is sent back so each work starts fresh, and
+a revision keeps its parent's subject. Plans from before subjects existed are
+painted from their title and composition plus `style`. The sketch is
 saved next to the painting, and the panel shows both. The novelty check
 compares sketches; the critique looks at the painting.
 
@@ -580,10 +585,13 @@ python -m pip install -e .[diffusion]
 Set `backends.image: diffusers` in `config.yaml`. The model downloads on the
 first painting. `backends.diffusion` controls the painting:
 
-- `strength`: how far it may stray from the sketch (0.1 keeps it, 0.95 ignores it);
+- `strength`: how far it may stray from the sketch (0.1 keeps it, 0.95 ignores it).
+  0.8 lets it draw the subject; at 0.55 it kept the flat shapes and drew nothing
+  recognisable;
 - `steps` and `guidance`: 20 and 7.0 for plain Stable Diffusion, or 6 and 1.5
   with the LCM-LoRA speed-up (`lora: latent-consistency/lcm-lora-sdv1-5`);
-- `style` and `negative`: words added to every painting prompt;
+- `style`: words added to the prompt of plans without a subject; `negative`:
+  what every painting avoids;
 - `precision`: `auto` tries half precision first;
 - `cpu_offload`: keeps only the active part of the model on the GPU.
 

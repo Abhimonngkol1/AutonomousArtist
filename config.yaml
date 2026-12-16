@@ -29,7 +29,9 @@ backends:
     # GTX 1650: barely faster (loading the model dominates) and it hardly changed the
     # sketch, so it is off.
     lora: ""
-    strength: 0.55
+    # 0.8: the painter draws the artist's subject; the sketch guides layout and
+    # colour only (0.55 kept the flat shapes and drew nothing recognisable).
+    strength: 0.8
     steps: 20
     guidance: 7.0
     precision: auto

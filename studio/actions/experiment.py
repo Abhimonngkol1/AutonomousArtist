@@ -10,7 +10,9 @@ from ..originality import (
     pick_canvas_colour,
     pick_challenge,
     plan_novelty,
+    recent_subjects,
     recent_work_summaries,
+    reject_recent_subject,
     unused_title,
 )
 from ..layouts import pick_layout
@@ -52,9 +54,14 @@ class ExperimentAction(StubAction):
         canvas_colour = pick_canvas_colour(db)
         layout = pick_layout(db)
         own_titles = own_recent_titles(db)
+        own_subjects = recent_subjects(db)
         measured: dict[str, Any] = {}
 
         def must_be_new(plan, final_attempt: bool = False):
+            # Each work starts fresh: a subject painted recently is sent back,
+            # unless this is the last try (a repeat beats losing the work).
+            if not final_attempt:
+                reject_recent_subject(plan.subject, own_subjects)
             # The picture matters more than the name: a reused title is numbered
             # rather than wasting a try (the novelty check guards the picture).
             plan = plan.model_copy(update={"title": unused_title(plan.title, own_titles)})

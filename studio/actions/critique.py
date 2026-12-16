@@ -117,7 +117,14 @@ class CritiqueAction(StubAction):
                 {
                     "title": quote_untrusted_text(title, max_length=200),
                     "intended_composition": quote_untrusted_text(
-                        str(plan.get("composition", ""))
+                        (
+                            f"It shows {plan['subject']}"
+                            + (f", as a {plan['medium']}" if plan.get("medium") else "")
+                            + ". "
+                            if plan.get("subject")
+                            else ""
+                        )
+                        + str(plan.get("composition", ""))
                         + (
                             f" Intended layout: {LAYOUTS[layout]['description']}."
                             if (layout := artwork["params"].get("layout")) in LAYOUTS

@@ -53,7 +53,15 @@ class OutOfGpuMemoryError(DiffusionUnavailableError):
 
 
 def painting_prompt(plan: ArtworkPlan, style: str) -> str:
-    """The artist's own words first, then the house style (CLIP reads ~77 tokens)."""
+    """What to paint, in the artist's own words, first (CLIP reads ~77 tokens).
+
+    A plan with a subject is painted as that subject in the artist's chosen
+    medium; the house style is left out then, so the medium is the artist's. Older
+    plans without one are painted from title and composition plus the house style.
+    """
+    if plan.subject:
+        words = ", ".join(part for part in (plan.subject, plan.medium) if part)
+        return words[:MAX_PROMPT_CHARS]
     words = f"{plan.title}. {plan.composition}"
     return f"{words[:MAX_PROMPT_CHARS]}, {style}".strip(", ")
 

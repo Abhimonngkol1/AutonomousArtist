@@ -96,6 +96,12 @@ class ArtworkPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(min_length=1, max_length=100)
+    # What the picture shows, in plain words ("a cat asleep on a windowsill"), and
+    # how it is made ("ink sketch"). The painter draws the subject; the shapes
+    # below only give it a layout and colours. Empty in plans made before these
+    # existed, which are painted from title and composition instead.
+    subject: str = Field(default="", max_length=200)
+    medium: str = Field(default="", max_length=100)
     artist_note: str = Field(min_length=1, max_length=500)
     composition: str = Field(min_length=1, max_length=500)
     background: Color
@@ -108,6 +114,11 @@ class ArtworkPlan(BaseModel):
         if not normalized:
             raise ValueError("Text fields must not be blank.")
         return normalized
+
+    @field_validator("subject", "medium")
+    @classmethod
+    def tidy_text(cls, value: str) -> str:
+        return " ".join(value.split())
 
 
 class ImageBackend(Protocol):

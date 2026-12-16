@@ -138,6 +138,7 @@ def _work_summary(work: dict[str, Any]) -> dict[str, Any]:
     return {
         "artwork_id": work["id"],
         "title": plan.get("title"),
+        "subject": plan.get("subject") or None,
         "composition": str(plan.get("composition") or "")[:200],
         "critique_overall": critique.get("overall"),
         "critique_summary": str(critique.get("summary") or "")[:300] or None,

@@ -197,6 +197,12 @@ class StubLLM:
                         if stage == "sketch"
                         else "Layered Quiet Forms"
                     ),
+                    "subject": (
+                        f"a lighthouse on a rocky shore, study {number}"
+                        if variant
+                        else "a lighthouse on a rocky shore at dusk"
+                    ),
+                    "medium": "watercolour",
                     "artist_note": (
                         "A small study in balanced shapes, soft contrast, and open space."
                     ),
