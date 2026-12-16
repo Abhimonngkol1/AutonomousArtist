@@ -200,3 +200,42 @@ def test_a_book_shorter_than_recorded_is_finished_not_an_error(studio_root: Path
     assert event["status"] == "ok", event["error"]
     assert event["result"]["data"]["book"] == "Second Book"
     assert scheduler.db.list_books()[0]["finished_at"] is not None
+
+
+def test_art_books_and_inspiration_take_turns(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    seen: list[dict] = []
+    original = scheduler.llm.generate
+
+    def spy(context):
+        seen.append(context)
+        return original(context)
+
+    scheduler.llm.generate = spy
+    add_book_text(scheduler.db, studio_root, PARAGRAPH * 60, "Composition", "Dow")
+    add_book_text(scheduler.db, studio_root, PARAGRAPH * 60, "Gitanjali", "Tagore", kind="inspiration")
+
+    books = []
+    for _ in range(4):
+        scheduler.run_tick(force_action="read_book")
+        books.append(last_event(scheduler, "read_book")["result"]["data"]["book"])
+    assert books == ["Composition", "Gitanjali", "Composition", "Gitanjali"]
+
+    lessons = [c for c in seen if c.get("task") == "book_lesson"]
+    assert "studying a book on art" in lessons[0]["system_prompt"]
+    assert "not about art" in lessons[1]["system_prompt"]
+    assert "What stayed with me" in last_event(scheduler, "read_book")["result"]["summary"]
+
+    # The next sketch paints what stayed with it, rather than practising a technique.
+    scheduler.run_tick(force_action="experiment")
+    challenge = last_event(scheduler, "experiment")["result"]["data"]["creative_challenge"]
+    assert challenge.startswith("Paint what stayed with you from Gitanjali")
+
+
+def test_library_cli_marks_inspiration_books(studio_root: Path, capsys) -> None:
+    text = studio_root / "poems.txt"
+    text.write_text(PARAGRAPH * 3, encoding="utf-8")
+    config = str(studio_root / "config.yaml")
+    assert main(["--config", config, "library", "add-file", str(text), "--title", "Poems", "--inspiration"]) == 0
+    main(["--config", config, "library", "list"])
+    assert "(inspiration)" in capsys.readouterr().out

@@ -181,7 +181,7 @@ function renderState() {
       el("dt", { text: "Reading" }),
       el("dd", {
         text: s.reading
-          ? `${s.reading.title} by ${s.reading.author || "unknown"} (part ${s.reading.next_section} of ${s.reading.sections})`
+          ? `${s.reading.title} by ${s.reading.author || "unknown"} (${s.reading.kind === "inspiration" ? "for inspiration, " : ""}part ${s.reading.next_section} of ${s.reading.sections})`
           : "no unread book (python -m studio library add-recommended)",
       }),
       el("dt", { text: "Queued next" }),

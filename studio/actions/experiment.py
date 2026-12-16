@@ -37,11 +37,11 @@ class ExperimentAction(StubAction):
         # An exercise from the book it is reading comes first: practice makes the
         # reading count. Otherwise a random creative challenge.
         practice = take_practice_exercise(db)
-        reading = (
-            f"Practise what you read in {practice['book']}: {practice['exercise']}"
-            if practice
-            else None
-        )
+        reading = None
+        if practice and practice.get("kind") == "inspiration":
+            reading = f"Paint what stayed with you from {practice['book']}: {practice['exercise']}"
+        elif practice:
+            reading = f"Practise what you read in {practice['book']}: {practice['exercise']}"
         # While a series is open, every new sketch is its next part.
         series = series_progress(db)
         if series is not None and not series["complete"]:

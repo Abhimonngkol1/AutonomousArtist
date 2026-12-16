@@ -60,12 +60,19 @@ def _parser() -> argparse.ArgumentParser:
         "library_action",
         nargs="?",
         default="list",
-        choices=["list", "add-recommended", "add-gutenberg", "add-file"],
-        help="list (default); add-recommended; add-gutenberg NUMBER...; add-file PATH --title T",
+        choices=["list", "add-recommended", "add-inspiration", "add-gutenberg", "add-file"],
+        help=(
+            "list (default); add-recommended (art books); add-inspiration (poetry and "
+            "nature writing); add-gutenberg NUMBER... [--inspiration]; add-file PATH --title T"
+        ),
     )
     library_parser.add_argument("items", nargs="*", help="Gutenberg numbers, or one text file")
     library_parser.add_argument("--title", help="title for add-file")
     library_parser.add_argument("--author", default="", help="author for add-file")
+    library_parser.add_argument(
+        "--inspiration", action="store_true",
+        help="the book is for inspiration (not about art) for add-gutenberg or add-file",
+    )
     memory_parser = subparsers.add_parser("memory", help="Search semantic memories")
     memory_parser.add_argument("--query", required=True)
     memory_parser.add_argument("--k", type=int, default=5)
@@ -421,13 +428,18 @@ def _run_ui(config_path: Path, port: int, open_browser: bool) -> int:
 
 
 def _library_command(args: argparse.Namespace, db: Database, project_root: Path) -> None:
-    from .library import RECOMMENDED_BOOKS, add_book_text, download_gutenberg
+    from .library import INSPIRATION_BOOKS, RECOMMENDED_BOOKS, add_book_text, download_gutenberg
 
     action = args.library_action
-    if action == "add-recommended":
-        for number, title, author in RECOMMENDED_BOOKS:
+    kind = "inspiration" if getattr(args, "inspiration", False) else "art"
+    if action in ("add-recommended", "add-inspiration"):
+        shelf = RECOMMENDED_BOOKS if action == "add-recommended" else INSPIRATION_BOOKS
+        kind = "art" if action == "add-recommended" else "inspiration"
+        for number, title, author in shelf:
             try:
-                book, added = download_gutenberg(db, project_root, number, title, author)
+                book, added = download_gutenberg(
+                    db, project_root, number, title, author, kind=kind
+                )
             except Exception as error:  # keep going: one failed book should not stop the rest
                 print(f"Could not add {title}: {error}")
                 continue
@@ -436,7 +448,7 @@ def _library_command(args: argparse.Namespace, db: Database, project_root: Path)
         if not args.items:
             raise ValueError("Give one or more Project Gutenberg book numbers.")
         for item in args.items:
-            book, added = download_gutenberg(db, project_root, int(item))
+            book, added = download_gutenberg(db, project_root, int(item), kind=kind)
             print(f"{'Added' if added else 'Already have'}: {book['title']} ({book['sections']} parts)")
     elif action == "add-file":
         if len(args.items) != 1 or not args.title:
@@ -445,6 +457,7 @@ def _library_command(args: argparse.Namespace, db: Database, project_root: Path)
         book, added = add_book_text(
             db, project_root, path.read_text(encoding="utf-8", errors="replace"),
             args.title, args.author, path.resolve().as_uri(), "User-provided text; rights not verified",
+            kind,
         )
         print(f"{'Added' if added else 'Already have'}: {book['title']} ({book['sections']} parts)")
     books = db.list_books()
@@ -455,7 +468,10 @@ def _library_command(args: argparse.Namespace, db: Database, project_root: Path)
             progress = "finished" if book["finished_at"] else (
                 f"part {book['next_section'] + 1} of {book['sections']}"
             )
-            print(f"{book['id']:>3} {book['title']} - {book['author'] or 'unknown'} [{progress}]")
+            print(
+                f"{book['id']:>3} {book['title']} - {book['author'] or 'unknown'} "
+                f"({book.get('kind') or 'art'}) [{progress}]"
+            )
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -28,7 +28,10 @@ MIGRATION_COLUMNS = {
     },
     "sources": {"metadata_json": "TEXT"},
     "requests": {"kind": "TEXT NOT NULL DEFAULT 'ability'", "artwork_id": "INTEGER"},
+    # art: books about making art; inspiration: poetry, nature writing, and the like.
+    "books": {"kind": "TEXT NOT NULL DEFAULT 'art'"},
 }
+BOOK_KINDS = ("art", "inspiration")
 SOURCE_COLUMNS = (
     "id, provider, source_id, title, artist, url, license, local_path, fetched_at, metadata_json"
 )
@@ -162,7 +165,8 @@ class Database:
                     local_path TEXT NOT NULL UNIQUE,
                     sections INTEGER NOT NULL,
                     next_section INTEGER NOT NULL DEFAULT 0,
-                    finished_at TEXT
+                    finished_at TEXT,
+                    kind TEXT NOT NULL DEFAULT 'art'
                 );
                 CREATE TABLE IF NOT EXISTS series (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -454,7 +458,14 @@ class Database:
 
     # -- the library (books the artist reads, one section per visit) ---------
     def add_book(
-        self, title: str, author: str, url: str, license_name: str, local_path: str, sections: int
+        self,
+        title: str,
+        author: str,
+        url: str,
+        license_name: str,
+        local_path: str,
+        sections: int,
+        kind: str = "art",
     ) -> tuple[int, bool]:
         """Store a book; returns (id, inserted). A book already in the library is kept."""
         with self.connect() as connection:
@@ -464,9 +475,10 @@ class Database:
             if row:
                 return int(row["id"]), False
             cursor = connection.execute(
-                "INSERT INTO books(added_at, title, author, url, license, local_path, sections) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (utc_now(), title, author, url, license_name, local_path, sections),
+                "INSERT INTO books(added_at, title, author, url, license, local_path, sections, kind) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (utc_now(), title, author, url, license_name, local_path, sections,
+                 kind if kind in BOOK_KINDS else "art"),
             )
             return int(cursor.lastrowid), True
 
@@ -476,11 +488,14 @@ class Database:
             rows = connection.execute("SELECT * FROM books ORDER BY id").fetchall()
         return [dict(row) for row in rows]
 
-    def current_book(self) -> dict[str, Any] | None:
-        """The first book not yet finished."""
+    def current_book(self, kind: str | None = None) -> dict[str, Any] | None:
+        """The first book not yet finished (of one kind, if given)."""
+        where, params = "next_section < sections", ()
+        if kind is not None:
+            where, params = where + " AND kind = ?", (kind,)
         with self.connect() as connection:
             row = connection.execute(
-                "SELECT * FROM books WHERE next_section < sections ORDER BY id LIMIT 1"
+                f"SELECT * FROM books WHERE {where} ORDER BY id LIMIT 1", params
             ).fetchone()
         return dict(row) if row else None
 

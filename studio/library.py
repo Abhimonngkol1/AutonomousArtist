@@ -39,6 +39,17 @@ RECOMMENDED_BOOKS = (
     (30325, "The Elements of Drawing", "John Ruskin"),
 )
 
+# Not about art: poetry and nature writing to look at the world through. The artist
+# reads these for images and feelings to paint, not for technique.
+INSPIRATION_BOOKS = (
+    (12242, "Poems by Emily Dickinson", "Emily Dickinson"),
+    (32540, "My First Summer in the Sierra", "John Muir"),
+    (7164, "Gitanjali", "Rabindranath Tagore"),
+    (1408, "The Natural History of Selborne", "Gilbert White"),
+    (1322, "Leaves of Grass", "Walt Whitman"),
+    (205, "Walden", "Henry David Thoreau"),
+)
+
 _START = re.compile(r"\*\*\*\s*START OF (THE|THIS) PROJECT GUTENBERG EBOOK[^*]*\*\*\*", re.I)
 _END = re.compile(r"\*\*\*\s*END OF (THE|THIS) PROJECT GUTENBERG EBOOK", re.I)
 
@@ -103,6 +114,7 @@ def add_book_text(
     author: str = "",
     url: str = "",
     license_name: str = "",
+    kind: str = "art",
 ) -> tuple[dict[str, Any], bool]:
     """Save a book's text to the library; returns (book, newly added)."""
     title = title.strip()[:200] or "Untitled book"
@@ -118,7 +130,7 @@ def add_book_text(
         # newline="\n": on Windows, text mode would otherwise add a \r to every line.
         destination.write_text(body, encoding="utf-8", newline="\n")
     book_id, inserted = db.add_book(
-        title, author.strip()[:200], url, license_name, relative, len(sections)
+        title, author.strip()[:200], url, license_name, relative, len(sections), kind
     )
     book = next(book for book in db.list_books() if book["id"] == book_id)
     return book, inserted
@@ -131,12 +143,13 @@ def download_gutenberg(
     title: str | None = None,
     author: str | None = None,
     http: PublicAPIClient | None = None,
+    kind: str = "art",
 ) -> tuple[dict[str, Any], bool]:
     """Download a public-domain book from Project Gutenberg into the library."""
     if number < 1:
         raise ValueError("A Project Gutenberg book number must be positive.")
     http = http or PublicAPIClient(
-        user_agent="StudioAutonomousArtist/0.1 (reading public-domain art books)",
+        user_agent="StudioAutonomousArtist/0.1 (reading public-domain books)",
         timeout_seconds=30,
     )
     url = f"https://www.gutenberg.org/cache/epub/{number}/pg{number}.txt"
@@ -155,6 +168,7 @@ def download_gutenberg(
         author or (found_author.group(1).strip() if found_author else ""),
         f"https://www.gutenberg.org/ebooks/{number}",
         GUTENBERG_LICENSE,
+        kind,
     )
 
 
@@ -176,14 +190,34 @@ def read_section(project_root: Path, book: dict[str, Any], index: int) -> str | 
     return sections[index] if index < len(sections) else None
 
 
+LAST_READ_KIND_KEY = "last_read_kind"
+
+
+def next_book(db: Database) -> dict[str, Any] | None:
+    """The book to read next: art books and inspiration take turns when both wait."""
+    waiting = {kind: book for kind in ("art", "inspiration") if (book := db.current_book(kind))}
+    if not waiting:
+        return None
+    last = db.get_state().get(LAST_READ_KIND_KEY)
+    for kind in ("art", "inspiration"):
+        if kind in waiting and kind != last:
+            return waiting[kind]
+    return next(iter(waiting.values()))
+
+
+def note_book_read(db: Database, book: dict[str, Any]) -> None:
+    db.set_state(LAST_READ_KIND_KEY, book.get("kind") or "art")
+
+
 def reading_status(db: Database) -> dict[str, Any] | None:
     """What the artist is reading now, for prompts and the control panel."""
-    book = db.current_book()
+    book = next_book(db)
     if book is None:
         return None
     return {
         "title": book["title"],
         "author": book["author"],
+        "kind": book.get("kind") or "art",
         "next_section": book["next_section"] + 1,
         "sections": book["sections"],
     }
@@ -197,12 +231,14 @@ def _practice(db: Database) -> list[dict[str, str]]:
     return [item for item in items if isinstance(item, dict) and item.get("exercise")]
 
 
-def add_practice_exercise(db: Database, exercise: str, book_title: str) -> None:
+def add_practice_exercise(
+    db: Database, exercise: str, book_title: str, kind: str = "art"
+) -> None:
     """Remember an exercise from a book so the next experiment practises it."""
     exercise = exercise.strip()
     if not exercise:
         return
-    items = [*_practice(db), {"exercise": exercise[:400], "book": book_title[:200]}]
+    items = [*_practice(db), {"exercise": exercise[:400], "book": book_title[:200], "kind": kind}]
     db.set_state(PRACTICE_KEY, json.dumps(items[-MAX_PRACTICE:], ensure_ascii=False))
 
 
