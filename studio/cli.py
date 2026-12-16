@@ -234,7 +234,7 @@ def collect_doctor_checks(config, db: Database) -> list[tuple[str, bool, str]]:
         ]
         image_ready = image_ready and not missing
         image_message = (
-            f"diffusion painter ready ({config.diffusion.model})"
+            f"diffusion painter ready ({config.backends.diffusion.model})"
             if image_ready
             else f"This Python ({sys.executable}) lacks {', '.join(missing)}; run the studio "
             "with the project's .venv Python, or `pip install -e .[diffusion]`"

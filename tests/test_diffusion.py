@@ -114,6 +114,11 @@ def test_doctor_reports_the_painter(tmp_path, monkeypatch) -> None:
     def find_spec(name, *args):
         return None if name == "torch" else real_find_spec(name, *args)
 
+    ok, hint = dict((n, (o, h)) for n, o, h in cli.collect_doctor_checks(config, db))["image backend"]
+    assert ok == all(real_find_spec(name) for name in ("torch", "diffusers"))
+    if ok:
+        assert "stable-diffusion" in hint
+
     monkeypatch.setattr(cli.importlib.util, "find_spec", find_spec)
     checks = {name: (ok, hint) for name, ok, hint in cli.collect_doctor_checks(config, db)}
     ok, hint = checks["image backend"]
