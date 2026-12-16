@@ -101,13 +101,34 @@ class DiffusionImageBackend:
                 num_inference_steps=self.config.steps,
                 guidance_scale=self.config.guidance,
                 generator=generator,
+                # In half precision, stop before decoding: see _decode_full_precision.
+                output_type="latent" if half else "pil",
             )
+            if half:
+                return self._decode_full_precision(torch, pipe, result.images)
             return result.images[0].convert("RGB")
         finally:
             del pipe
             gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
+
+    @staticmethod
+    def _decode_full_precision(torch: Any, pipe: Any, latents: Any) -> Image.Image:
+        """Turn latents into a picture with the VAE in full precision.
+
+        The VAE decoder overflows in half precision on some GPUs (a black image on
+        a GTX 1650). It is small, so running just this step in fp32 costs about
+        300 MB, unlike repainting everything in fp32, which needs twice the RAM.
+        """
+        pipe.vae.to(torch.float32)
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        with torch.no_grad():
+            decoded = pipe.vae.decode(
+                latents.to(device, torch.float32) / pipe.vae.config.scaling_factor
+            ).sample
+        image = pipe.image_processor.postprocess(decoded.float(), output_type="pil")[0]
+        return image.convert("RGB")
 
     def _load(self, torch: Any, half: bool) -> Any:
         try:
