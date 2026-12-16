@@ -118,6 +118,11 @@ class DiffusionImageBackend:
                 "pip install -e .[diffusion] (and a CUDA build of torch for a GPU)."
             ) from error
         dtype = torch.float16 if half else torch.float32
+        if torch.cuda.is_available():
+            # On GTX 16xx cards the default half-precision convolution kernels
+            # return NaN (a black image); letting cuDNN benchmark and pick its
+            # kernels avoids them. Harmless on other GPUs.
+            torch.backends.cudnn.benchmark = True
         try:
             pipe = StableDiffusionImg2ImgPipeline.from_pretrained(
                 self.config.model,
