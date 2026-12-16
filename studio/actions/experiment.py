@@ -13,6 +13,7 @@ from ..originality import (
     recent_work_summaries,
     unused_title,
 )
+from ..layouts import pick_layout
 from ..library import take_practice_exercise
 from ..series import series_challenge, series_progress
 from .artwork_generation import compose_artwork_plan, save_artwork
@@ -49,6 +50,7 @@ class ExperimentAction(StubAction):
             series = None
             challenge = reading or pick_challenge(db)
         canvas_colour = pick_canvas_colour(db)
+        layout = pick_layout(db)
         own_titles = own_recent_titles(db)
         measured: dict[str, Any] = {}
 
@@ -77,6 +79,7 @@ class ExperimentAction(StubAction):
             recent_own_works=recent_work_summaries(db),
             canvas_colour=canvas_colour,
             series=series,
+            layout=layout,
         )
         artwork_id, image_path = save_artwork(
             plan,
@@ -84,6 +87,7 @@ class ExperimentAction(StubAction):
             "sketch",
             None,
             ctx,
+            extra_params={"layout": layout},
         )
         if series is not None:
             db.set_artwork_series(artwork_id, int(series["id"]))
@@ -110,6 +114,7 @@ class ExperimentAction(StubAction):
                 "practising_reading": practice is not None,
                 "series_id": None if series is None else series["id"],
                 "canvas_colour": canvas_colour,
+                "layout": layout,
                 "novelty_before_saving": measured.get("novelty"),
                 "image_size": ctx["image_size"],
                 "backend": ctx["image_backend_name"],

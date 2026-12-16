@@ -1,6 +1,7 @@
 """Critique one of the studio's own artworks against a rubric and its past work."""
 
 import json
+from ..layouts import LAYOUTS
 from pathlib import Path
 from typing import Any, Literal
 
@@ -116,7 +117,13 @@ class CritiqueAction(StubAction):
                 {
                     "title": quote_untrusted_text(title, max_length=200),
                     "intended_composition": quote_untrusted_text(
-                        str(plan.get("composition", "")), max_length=600
+                        str(plan.get("composition", ""))
+                        + (
+                            f" Intended layout: {LAYOUTS[layout]['description']}."
+                            if (layout := artwork["params"].get("layout")) in LAYOUTS
+                            else ""
+                        ),
+                        max_length=900,
                     ),
                     "visual_notes": quote_untrusted_text(
                         json.dumps(notes.model_dump(), ensure_ascii=False), max_length=3000

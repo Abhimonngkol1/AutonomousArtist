@@ -137,6 +137,15 @@ class StubLLM:
                     "width": 8,
                 },
             ]
+            layout = request.get("layout") if isinstance(request, dict) else None
+            if isinstance(layout, dict):
+                # Like a model that follows instructions: a small mark in each region.
+                for x1, y1, x2, y2 in (layout.get("regions_for_main_shapes") or {}).values():
+                    cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+                    operations.append(
+                        {"kind": "ellipse", "points": [[cx - 40, cy - 40], [cx + 40, cy + 40]],
+                         "fill": "#C4573A"}
+                    )
             if stage != "sketch":
                 # A revision adds visible detail: a foreground line, a reflection,
                 # and a distant hill.

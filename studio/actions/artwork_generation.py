@@ -13,6 +13,7 @@ from PIL import Image
 from pydantic import ValidationError
 
 from ..caretaker import caretaker_taste
+from ..layouts import check_layout, describe_layout
 from ..backends.imagegen import ArtworkPlan, DrawingOperation
 from ..safety import quote_untrusted_text, sanitize_untrusted_text
 
@@ -195,6 +196,7 @@ def compose_artwork_plan(
     recent_own_works: list[dict[str, Any]] | None = None,
     canvas_colour: str | None = None,
     series: dict[str, Any] | None = None,
+    layout: str | None = None,
 ) -> ArtworkPlan:
     """Ask the configured LLM for a schema-limited drawing plan.
 
@@ -269,6 +271,8 @@ def compose_artwork_plan(
         request_data["creative_challenge"] = creative_challenge
     if canvas_colour:
         request_data["canvas_colour"] = canvas_colour
+    if layout:
+        request_data["layout"] = describe_layout(layout)
     if series:
         request_data["my_series"] = quote_untrusted_text(
             json.dumps(
@@ -337,6 +341,12 @@ def compose_artwork_plan(
             " my_caretakers_taste lists works your caretaker liked or did not like, and "
             "why; learn from what they respond to, but do not copy those works."
         )
+    if layout:
+        system_prompt += (
+            " Build the picture on the given layout: follow its description, and put "
+            "your main shapes inside regions_for_main_shapes (boxes [x1,y1,x2,y2] on the "
+            "1000 grid); details and accents may go anywhere."
+        )
     if series:
         system_prompt += (
             " This work belongs to my_series: keep the series' theme and goal so the "
@@ -381,6 +391,10 @@ def compose_artwork_plan(
             plan = fit_to_canvas(ArtworkPlan.model_validate_json(raw_plan))
             if canvas_colour:
                 plan = apply_canvas_colour(plan, canvas_colour)
+            # Only the first try is sent back for ignoring the layout, so the
+            # remaining tries are left for the other checks (such as novelty).
+            if layout and attempt == 0 and attempts > 1:
+                check_layout(plan, layout)
             reject_living_artist_names(
                 " ".join(
                     [plan.title, plan.artist_note, plan.composition]
@@ -415,6 +429,7 @@ def save_artwork(
     stage: str,
     parent_id: int | None,
     context: dict[str, Any],
+    extra_params: dict[str, Any] | None = None,
 ) -> tuple[int, Path]:
     """Render and atomically save an artwork, removing the file if DB insert fails."""
     project_root: Path = context["project_root"].resolve()
@@ -463,7 +478,11 @@ def save_artwork(
             image_file.flush()
             os.fsync(image_file.fileno())
         os.replace(temporary_path, image_path)
-        params = {"plan": plan.model_dump(mode="json"), "backend": context["image_backend_name"]}
+        params = {
+            "plan": plan.model_dump(mode="json"),
+            "backend": context["image_backend_name"],
+            **(extra_params or {}),
+        }
         sketch_path = None
         if context["image_backend_name"] == "diffusers" and "get_sketch_renderer" in context:
             # Keep the artist's own sketch beside the painting made over it.

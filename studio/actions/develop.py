@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from ..actions.base import ActionResult, StubAction
 from ..backends.imagegen import ArtworkPlan
 from .params import DevelopParams
+from ..layouts import LAYOUTS
 from ..series import series_progress
 from ..state import StudioState
 from .artwork_generation import compose_artwork_plan, plan_changes, save_artwork
@@ -143,6 +144,8 @@ class DevelopAction(StubAction):
                     "shapes, add or move big filled shapes, not just thin lines"
                 )
 
+        layout = parent["params"].get("layout")
+        layout = layout if layout in LAYOUTS else None
         series_id = parent.get("series_id")
         series = series_progress(db)
         if series is None or series_id != series["id"]:
@@ -154,6 +157,7 @@ class DevelopAction(StubAction):
             parent_plan=parent_plan,
             parent_feedback=feedback,
             series=series,
+            layout=layout,
             extra_check=must_differ,
             attempts=DEVELOP_ATTEMPTS,
         )
@@ -169,6 +173,7 @@ class DevelopAction(StubAction):
             "developed",
             int(parent["id"]),
             ctx,
+            extra_params={"layout": layout} if layout else None,
         )
         if series_id is not None:
             # A revision stays in its parent's series.
