@@ -58,6 +58,7 @@ def test_render_paints_over_the_pillow_sketch_and_returns_the_asked_size(monkeyp
         seen.update(size=sketch.size, prompt=prompt, centre=sketch.getpixel((256, 205)))
         return sketch.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
 
+    monkeypatch.setattr("studio.backends.diffusion._import_torch", lambda: FakeTorch)
     monkeypatch.setattr(backend, "paint", fake_paint)
     image = Image.open(BytesIO(backend.render(PLAN, 256)))
     assert image.format == "PNG" and image.size == (256, 256)
@@ -81,6 +82,42 @@ def test_half_precision_that_paints_black_falls_back_to_full_precision(monkeypat
     assert calls == [True, False]
     backend.paint(sketch, "p", 1)  # remembered: goes straight to full precision
     assert calls == [True, False, False]
+
+
+def test_without_torch_the_sketch_is_kept_instead_of_failing(monkeypatch) -> None:
+    from studio.backends import diffusion
+
+    def no_torch():
+        raise diffusion.DiffusionUnavailableError("no torch here")
+
+    backend = DiffusionImageBackend(DiffusionConfig())
+    monkeypatch.setattr(diffusion, "_import_torch", no_torch)
+    image = Image.open(BytesIO(backend.render(PLAN, 256)))
+    assert image.size == (256, 256)
+    assert image.getpixel((128, 102))[0] > 200  # the unpainted sketch's orange sun
+
+
+def test_doctor_reports_the_painter(tmp_path, monkeypatch) -> None:
+    from conftest import write_offline_config
+
+    from studio import cli
+    from studio.config import load_config
+    from studio.db import Database
+
+    config_path = write_offline_config(tmp_path / "config.yaml")
+    text = config_path.read_text(encoding="utf-8").replace("image: pillow", "image: diffusers", 1)
+    config_path.write_text(text, encoding="utf-8")
+    config, _ = load_config(config_path)
+    db = Database(tmp_path / "studio.db")
+    real_find_spec = cli.importlib.util.find_spec
+
+    def find_spec(name, *args):
+        return None if name == "torch" else real_find_spec(name, *args)
+
+    monkeypatch.setattr(cli.importlib.util, "find_spec", find_spec)
+    checks = {name: (ok, hint) for name, ok, hint in cli.collect_doctor_checks(config, db)}
+    ok, hint = checks["image backend"]
+    assert not ok and "torch" in hint and ".venv" in hint
 
 
 def test_black_detection() -> None:
@@ -122,6 +159,7 @@ def test_develop_compares_sketches_not_the_saved_painting(tmp_path, monkeypatch)
     def fake_paint(self, sketch, prompt, seed):  # a "painting" unlike its sketch
         return Image.new("RGB", sketch.size, (12, 200, 90))
 
+    monkeypatch.setattr("studio.backends.diffusion._import_torch", lambda: FakeTorch)
     monkeypatch.setattr(DiffusionImageBackend, "paint", fake_paint)
     scheduler.run_tick(force_action="experiment")
     scheduler.run_tick(force_action="develop")

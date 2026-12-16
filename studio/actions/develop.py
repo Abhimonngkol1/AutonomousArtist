@@ -150,17 +150,38 @@ class DevelopAction(StubAction):
         series = series_progress(db)
         if series is None or series_id != series["id"]:
             series = None
-        plan = compose_artwork_plan(
-            direction,
-            "developed",
-            ctx,
-            parent_plan=parent_plan,
-            parent_feedback=feedback,
-            series=series,
-            layout=layout,
-            extra_check=must_differ,
-            attempts=DEVELOP_ATTEMPTS,
-        )
+        def revise(attempts: int, add_to_parent: bool, previous_rejection: str | None = None):
+            return compose_artwork_plan(
+                direction,
+                "developed",
+                ctx,
+                parent_plan=parent_plan,
+                parent_feedback=feedback,
+                series=series,
+                layout=layout,
+                extra_check=must_differ,
+                attempts=attempts,
+                add_to_parent=add_to_parent,
+                previous_rejection=previous_rejection,
+            )
+
+        # A small model asked to rewrite the whole drawing often hands the parent
+        # back unchanged. After one such try it is asked only for the shapes it
+        # adds, which are painted over the parent, so "no change" cannot happen.
+        added_to_parent = False
+        try:
+            plan = revise(1, add_to_parent=False)
+        except ValueError as first_error:
+            try:
+                plan = revise(
+                    DEVELOP_ATTEMPTS - 1, add_to_parent=True, previous_rejection=str(first_error)
+                )
+            except ValueError as error:
+                raise ValueError(
+                    f"All {DEVELOP_ATTEMPTS} revisions were rejected: try 1: {first_error} | "
+                    f"then, adding to the parent: {error}"
+                ) from error
+            added_to_parent = True
         changes = plan_changes(parent_plan, plan)
         changed_share = (
             visible_change(parent_sketch, sketcher.render(plan, size=ctx["image_size"]))
@@ -197,6 +218,7 @@ class DevelopAction(StubAction):
                 "parent_archived_as_revised": superseded,
                 "changes_from_parent": changes,
                 "visible_change": None if changed_share is None else round(changed_share, 3),
+                "added_to_parent": added_to_parent,
                 "addressed_feedback": feedback,
                 "stage": "developed",
                 "series_id": series_id,

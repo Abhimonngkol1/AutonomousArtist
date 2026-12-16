@@ -61,6 +61,11 @@ python -m studio init
 python -m studio doctor
 ```
 
+If you later start the studio with a different Python (say, a new terminal where
+`.venv` is not activated), `python -m studio` notices the project's `.venv` and
+reruns itself with that Python, where the painter's libraries are installed. Set
+`STUDIO_NO_VENV_SWITCH=1` to turn this off.
+
 The checked-in config runs on local Ollama models: `qwen3:1.7b` as the LLM
 (decisions, drawing plans, critiques, titles, diary) and `moondream` for vision,
 with Pillow for drawing. See "Local models with Ollama" below. To run fully
@@ -346,7 +351,11 @@ rejected, and the model is told why and asked again (three attempts), unless it:
 - visibly changes at least 5% of the picture's pixels (with the Pillow renderer),
   so three hairlines on an otherwise identical image do not count.
 
-The result records `changes_from_parent` and `visible_change`. No artwork may
+A small model often hands the parent back unchanged. So if the first try fails,
+the remaining tries describe the parent in words and ask only for the new shapes
+to paint on top; those are laid over the parent (a new full-canvas shape becomes
+a backdrop under the picture rather than covering it). The result records
+`changes_from_parent`, `visible_change`, and `added_to_parent`. No artwork may
 use the exact title of an artwork the studio has studied.
 
 PNG files are saved under `data/artworks/` and can be opened in Paint, Krita, or

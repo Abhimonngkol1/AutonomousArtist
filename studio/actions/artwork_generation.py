@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from ..caretaker import caretaker_taste
 from ..layouts import check_layout, describe_layout
-from ..backends.imagegen import ArtworkPlan, DrawingOperation
+from ..backends.imagegen import MAX_PLAN_OPERATIONS, ArtworkPlan, DrawingOperation
 from ..safety import quote_untrusted_text, sanitize_untrusted_text
 
 MAX_DIRECTION_LENGTH = 1000
@@ -58,21 +58,22 @@ def _redact_living_artist_names(text: str, names: list[str]) -> str:
 STUDY_TAKEAWAY_KEYS = ("lessons", "idea_to_try", "style", "emotion", "technique", "storytelling")
 
 
+def _canonical_operations(operations: list[Any]) -> list[str]:
+    # Normalize through the model so defaults (e.g. width) compare equal.
+    normalized = []
+    for op in operations:
+        try:
+            op = DrawingOperation.model_validate(op).model_dump(mode="json")
+        except (ValidationError, TypeError):
+            pass
+        normalized.append(json.dumps(op, sort_keys=True))
+    return normalized
+
+
 def plan_changes(parent: dict[str, Any], plan: ArtworkPlan) -> int:
     """Count operations added, removed, or altered from the parent, plus background."""
-    def canonical(operations: list[Any]) -> list[str]:
-        # Normalize through the model so defaults (e.g. width) compare equal.
-        normalized = []
-        for op in operations:
-            try:
-                op = DrawingOperation.model_validate(op).model_dump(mode="json")
-            except (ValidationError, TypeError):
-                pass
-            normalized.append(json.dumps(op, sort_keys=True))
-        return normalized
-
-    before = canonical(parent.get("operations") or [])
-    after = canonical(plan.model_dump(mode="json")["operations"])
+    before = _canonical_operations(parent.get("operations") or [])
+    after = _canonical_operations(plan.model_dump(mode="json")["operations"])
     remaining = list(before)
     added = 0
     for op in after:
@@ -84,6 +85,67 @@ def plan_changes(parent: dict[str, Any], plan: ArtworkPlan) -> int:
     if str(parent.get("background", "")).lower() != plan.background.lower():
         changed += 1
     return changed
+
+
+def describe_picture(plan: dict[str, Any]) -> dict[str, Any]:
+    """A plan in words: what is on the canvas and where, one line per shape."""
+    shapes = []
+    for op in plan.get("operations") or []:
+        points = op.get("points") if isinstance(op, dict) else None
+        if not points:
+            continue
+        xs = [point[0] for point in points]
+        ys = [point[1] for point in points]
+        colours = " to ".join(str(op[key]) for key in ("fill", "fill2") if op.get(key))
+        colour = colours or f"outline {op.get('outline') or 'none'}"
+        shapes.append(
+            f"{op.get('kind')} {colour}, x {min(xs)}-{max(xs)}, y {min(ys)}-{max(ys)}"
+        )
+    return {
+        "title": plan.get("title"),
+        "composition": plan.get("composition"),
+        "background": plan.get("background"),
+        "shapes_bottom_to_top": shapes,
+    }
+
+
+def paint_onto_parent(parent: dict[str, Any], additions: ArtworkPlan) -> ArtworkPlan:
+    """Lay the model's new shapes over the parent drawing, which stays as it was.
+
+    Used when a small model keeps copying the parent back unchanged: asked only
+    for what to add, it cannot return "no change". Shapes that merely repeat the
+    parent are dropped. A new shape that fills the whole canvas is a new backdrop:
+    it goes just above the parent's own backdrop instead of hiding the picture.
+    If the plan grows past the operation limit, the parent's earliest shapes
+    (above its backdrop) make room for the new ones.
+    """
+    parent_operations = list(parent.get("operations") or [])
+    known = set(_canonical_operations(parent_operations))
+    new_backdrops, new_shapes = [], []
+    for op in additions.operations:
+        if _canonical_operations([op.model_dump(mode="json")])[0] in known:
+            continue
+        (new_backdrops if _covers_canvas(op) else new_shapes).append(
+            op.model_dump(mode="json")
+        )
+    parent_backdrops = 0
+    for op in parent_operations:
+        try:
+            if not _covers_canvas(DrawingOperation.model_validate(op)):
+                break
+        except (ValidationError, TypeError):
+            break
+        parent_backdrops += 1
+    below, above = parent_operations[:parent_backdrops], parent_operations[parent_backdrops:]
+    room = MAX_PLAN_OPERATIONS - len(below) - len(new_backdrops) - len(new_shapes)
+    above = above[max(0, len(above) - max(room, 0)):]
+    operations = below + new_backdrops + above + new_shapes
+    return ArtworkPlan.model_validate(
+        {
+            **additions.model_dump(mode="json"),
+            "operations": operations[-MAX_PLAN_OPERATIONS:],
+        }
+    )
 
 
 def reject_borrowed_title(title: str, studied_titles: list[str]) -> None:
@@ -197,6 +259,8 @@ def compose_artwork_plan(
     canvas_colour: str | None = None,
     series: dict[str, Any] | None = None,
     layout: str | None = None,
+    add_to_parent: bool = False,
+    previous_rejection: str | None = None,
 ) -> ArtworkPlan:
     """Ask the configured LLM for a schema-limited drawing plan.
 
@@ -205,7 +269,10 @@ def compose_artwork_plan(
     parent), in which case the model is told why and asked again. It is called
     as ``extra_check(plan, final_attempt=bool)`` and may return a corrected plan
     to use instead. A given
-    ``canvas_colour`` replaces whatever background the model chose.
+    ``canvas_colour`` replaces whatever background the model chose. With
+    ``add_to_parent`` the model returns only the shapes it adds to ``parent_plan``,
+    and they are painted over the parent (see ``paint_onto_parent``).
+    ``previous_rejection`` tells the first try why an earlier call's plan failed.
     """
     if not isinstance(direction, str):
         raise ValueError("Artwork prompt must be text.")
@@ -248,9 +315,12 @@ def compose_artwork_plan(
     ]
     safe_parent_plan = None
     if parent_plan is not None:
+        # When adding to the parent, it is described in words rather than as JSON
+        # the model could hand straight back as its answer.
+        shown = describe_picture(parent_plan) if add_to_parent else parent_plan
         safe_parent_plan = quote_untrusted_text(
             _redact_living_artist_names(
-                json.dumps(parent_plan, ensure_ascii=False),
+                json.dumps(shown, ensure_ascii=False),
                 blocklist,
             ),
             max_length=5000,
@@ -265,7 +335,7 @@ def compose_artwork_plan(
         "artistic_statement": quote_untrusted_text(statement, max_length=1000),
         "relevant_memories": safe_memories,
         "artwork_studies": safe_studies,
-        "parent_plan": safe_parent_plan,
+        ("picture_so_far" if add_to_parent else "parent_plan"): safe_parent_plan,
     }
     if creative_challenge:
         request_data["creative_challenge"] = creative_challenge
@@ -352,7 +422,15 @@ def compose_artwork_plan(
             " This work belongs to my_series: keep the series' theme and goal so the "
             "works read as a family, and build on works_so_far without repeating them."
         )
-    if parent_plan is not None:
+    if parent_plan is not None and add_to_parent:
+        system_prompt += (
+            " This is a REVISION: picture_so_far describes the drawing already on the "
+            "canvas, which stays exactly as it is. In operations return ONLY the NEW "
+            "shapes you paint on top of it. Add at least three, including at least one large "
+            "filled shape, that act on feedback_on_parent and add depth, light, or detail. "
+            "You may change the background colour. Give the revision its own title."
+        )
+    elif parent_plan is not None:
         system_prompt += (
             " This is a REVISION of parent_plan. Keep its core subject, but make clear, "
             "visible improvements: act on feedback_on_parent if present, add detail and "
@@ -361,7 +439,7 @@ def compose_artwork_plan(
             "unchanged. Give the revision its own title."
         )
 
-    last_error = "The model returned an invalid drawing plan."
+    last_error = previous_rejection or "The model returned an invalid drawing plan."
     rejections: list[str] = []
     for attempt in range(attempts):
         if attempt:
@@ -374,7 +452,7 @@ def compose_artwork_plan(
             "system_prompt": system_prompt,
             "user_prompt": json.dumps(request_data, ensure_ascii=False),
         }
-        if attempt:
+        if attempt or previous_rejection:
             request["user_prompt"] += (
                 "\nThe previous response was rejected: "
                 + last_error[:300]
@@ -388,12 +466,16 @@ def compose_artwork_plan(
             last_error = "Model drawing plan exceeded the response-size limit."
             continue
         try:
-            plan = fit_to_canvas(ArtworkPlan.model_validate_json(raw_plan))
+            plan = ArtworkPlan.model_validate_json(raw_plan)
+            if add_to_parent and parent_plan is not None:
+                plan = paint_onto_parent(parent_plan, plan)
+            plan = fit_to_canvas(plan)
             if canvas_colour:
                 plan = apply_canvas_colour(plan, canvas_colour)
-            # Only the first try is sent back for ignoring the layout, so the
-            # remaining tries are left for the other checks (such as novelty).
-            if layout and attempt == 0 and attempts > 1:
+            # Only a new sketch's first try is sent back for ignoring the layout,
+            # so the remaining tries are left for the other checks (such as
+            # novelty); a revision keeps whatever placement its parent had.
+            if layout and parent_plan is None and attempt == 0 and attempts > 1:
                 check_layout(plan, layout)
             reject_living_artist_names(
                 " ".join(

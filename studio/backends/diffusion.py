@@ -66,6 +66,13 @@ class DiffusionImageBackend:
     def render(self, plan: ArtworkPlan, size: int) -> bytes:
         if not 64 <= size <= 1024:
             raise ValueError("Image size must be between 64 and 1024 pixels.")
+        try:
+            _import_torch()
+        except DiffusionUnavailableError as error:
+            # Keep the artist's work as a sketch rather than losing it; doctor
+            # (and the Health tab) report the missing painter.
+            LOGGER.warning("%s Saving the sketch unpainted.", error)
+            return self.sketcher.render(plan, size)
         with Image.open(BytesIO(self.sketcher.render(plan, NATIVE_SIZE))) as sketch:
             sketch = sketch.convert("RGB")
         painting = self.paint(sketch, painting_prompt(plan, self.config.style), plan_seed(plan))

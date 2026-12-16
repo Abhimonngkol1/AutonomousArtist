@@ -228,15 +228,26 @@ def collect_doctor_checks(config, db: Database) -> list[tuple[str, bool, str]]:
             if image_ready
             else "Install the required Pillow dependency with `python -m pip install -e .`"
         )
+    elif image_backend == "diffusers":
+        missing = [
+            name for name in ("torch", "diffusers") if importlib.util.find_spec(name) is None
+        ]
+        image_ready = image_ready and not missing
+        image_message = (
+            f"diffusion painter ready ({config.diffusion.model})"
+            if image_ready
+            else f"This Python ({sys.executable}) lacks {', '.join(missing)}; run the studio "
+            "with the project's .venv Python, or `pip install -e .[diffusion]`"
+        )
     else:
         image_message = (
             f"{image_backend!r} image backend is not implemented yet; "
-            "choose 'pillow' or 'stub'"
+            "choose 'pillow', 'diffusers' or 'stub'"
         )
     checks.append(
         (
             "image backend",
-            image_ready and image_backend in {"pillow", "stub"},
+            image_ready and image_backend in {"pillow", "stub", "diffusers"},
             image_message,
         )
     )

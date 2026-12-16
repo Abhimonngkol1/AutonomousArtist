@@ -268,6 +268,67 @@ def test_develop_sends_the_critique_and_produces_a_different_image(studio_root: 
     assert event["result"]["data"]["visible_change"] >= 0.05
 
 
+def test_develop_asks_only_for_additions_after_the_model_copies_the_parent(
+    studio_root: Path,
+) -> None:
+    scheduler = make_scheduler(studio_root)
+    scheduler.run_tick(force_action="experiment")
+    parent_plan = scheduler.db.developable_artworks(1)[0]["params"]["plan"]
+    additions = {
+        "title": "Base, Deepened", "artist_note": "n", "composition": "c",
+        "background": parent_plan["background"],
+        "operations": parent_plan["operations"][:1] + [  # a repeated parent shape is dropped
+            {"kind": "rectangle", "points": [[100 + 250 * i, 600], [300 + 250 * i, 950]],
+             "fill": "#123456"}
+            for i in range(3)
+        ],
+    }
+
+    def answer(request: dict[str, Any]) -> str:
+        if "ONLY the NEW shapes" in request["system_prompt"]:
+            return json.dumps(additions)
+        return json.dumps(parent_plan)  # the small model hands the parent back
+
+    llm = ScriptedLLM({"artwork_plan": answer})
+    scheduler.llm = scheduler.decision.backend = llm
+
+    scheduler.run_tick(force_action="develop")
+
+    event = last_event(scheduler)
+    assert event["status"] == "ok", event["error"]
+    data = event["result"]["data"]
+    assert data["added_to_parent"] is True and data["changes_from_parent"] == 3
+    child_plan = scheduler.db.get_artwork(data["artwork_id"])["params"]["plan"]
+    assert len(child_plan["operations"]) == len(parent_plan["operations"]) + 3
+    assert child_plan["title"] == "Base, Deepened"
+
+
+def test_painting_onto_a_full_parent_makes_room_for_the_new_shapes() -> None:
+    from studio.actions.artwork_generation import paint_onto_parent
+
+    dot = lambda i: {"kind": "ellipse", "points": [[i, i], [i + 5, i + 5]], "fill": "#000000"}  # noqa: E731
+    parent = plan_dict(operations=[dot(i) for i in range(64)])
+    additions = ArtworkPlan.model_validate(plan_dict(operations=[dot(500), dot(600)]))
+    merged = paint_onto_parent(parent, additions).model_dump(mode="json")["operations"]
+    assert len(merged) == 64
+    assert merged[0]["points"][0] == [2, 2]  # the two earliest parent shapes gave way
+    assert [op["points"][0] for op in merged[-2:]] == [[500, 500], [600, 600]]
+
+
+def test_a_new_full_canvas_shape_goes_under_the_parents_picture() -> None:
+    from studio.actions.artwork_generation import paint_onto_parent
+
+    backdrop = {"kind": "rectangle", "points": [[0, 0], [1000, 1000]], "fill": "#111111"}
+    sun = {"kind": "ellipse", "points": [[400, 400], [600, 600]], "fill": "#FF9900"}
+    parent = plan_dict(operations=[backdrop, sun])
+    wash = {"kind": "gradient", "points": [[0, 0], [1000, 1000]], "fill": "#223344",
+            "fill2": "#556677"}
+    bird = {"kind": "polygon", "points": [[100, 100], [200, 150], [100, 200]], "fill": "#FFFFFF"}
+    merged = paint_onto_parent(parent, ArtworkPlan.model_validate(plan_dict(operations=[wash, bird])))
+    kinds = [op.kind for op in merged.operations]
+    assert kinds == ["rectangle", "gradient", "ellipse", "polygon"]  # the sun stays visible
+
+
 def test_develop_rejects_a_revision_that_only_adds_thin_lines(studio_root: Path) -> None:
     scheduler = make_scheduler(studio_root)
     scheduler.run_tick(force_action="experiment")

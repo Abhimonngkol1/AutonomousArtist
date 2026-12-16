@@ -87,6 +87,9 @@ class DrawingOperation(BaseModel):
         return self
 
 
+MAX_PLAN_OPERATIONS = 64
+
+
 class ArtworkPlan(BaseModel):
     """LLM-composed, data-only instructions for one original drawing."""
 
@@ -96,7 +99,7 @@ class ArtworkPlan(BaseModel):
     artist_note: str = Field(min_length=1, max_length=500)
     composition: str = Field(min_length=1, max_length=500)
     background: Color
-    operations: list[DrawingOperation] = Field(min_length=1, max_length=64)
+    operations: list[DrawingOperation] = Field(min_length=1, max_length=MAX_PLAN_OPERATIONS)
 
     @field_validator("title", "artist_note", "composition")
     @classmethod
