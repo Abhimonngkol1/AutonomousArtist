@@ -16,6 +16,8 @@ from __future__ import annotations
 import gc
 import hashlib
 import logging
+import os
+import sys
 import time
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
@@ -37,6 +39,9 @@ MAX_PROMPT_CHARS = 300
 # this, even after waiting for the LLM to let go of the GPU, means low-memory mode.
 GPU_MEMORY_NEEDED = int(2.8 * 1024**3)
 GPU_WAIT_SECONDS = 30
+# Memory Windows can still hand out (RAM plus page file) for loading the model.
+# Below this, loading crashes the whole process inside torch instead of raising.
+RAM_NEEDED = int(3 * 1024**3)
 
 
 class DiffusionUnavailableError(RuntimeError):
@@ -97,6 +102,11 @@ class DiffusionImageBackend:
         and to full precision if half precision paints black.
         """
         torch = _import_torch()
+        if not wait_for_free_ram():
+            raise DiffusionUnavailableError(
+                "Not enough free memory to paint (the model needs about "
+                f"{RAM_NEEDED / 1024**3:.0f} GB); close programs or pause OneDrive syncing."
+            )
         use_half = (
             self.config.precision == "fp16"
             or (self.config.precision == "auto" and not self._half_precision_failed)
@@ -166,14 +176,15 @@ class DiffusionImageBackend:
         finally:
             del pipe
             release_gpu_memory(torch)
-        return self._decode_on_cpu(torch, latents, scaling)
+        return self._decode_separately(torch, latents, scaling)
 
-    def _decode_on_cpu(self, torch: Any, latents: Any, scaling: float) -> Image.Image:
-        """Low-memory mode's decode: a separate full-precision VAE on the CPU.
+    def _decode_separately(self, torch: Any, latents: Any, scaling: float) -> Image.Image:
+        """Low-memory mode's decode: a separate full-precision VAE.
 
         The offloaded pipeline's own VAE cannot be switched to full precision
         (its weights are streamed in half precision), and in half it paints black
-        on a GTX 1650. A 512-pixel decode on the CPU takes about 20 seconds.
+        on a GTX 1650. It runs on the GPU, which the pipeline has just freed: on
+        the CPU its working memory (over a gigabyte) can exhaust a laptop's RAM.
         """
         from diffusers import AutoencoderKL
         from diffusers.image_processor import VaeImageProcessor
@@ -181,13 +192,17 @@ class DiffusionImageBackend:
         vae = _from_pretrained(
             AutoencoderKL.from_pretrained, self.config.model, subfolder="vae", dtype=torch.float32
         )
+        device = "cuda" if torch.cuda.is_available() else "cpu"
         try:
+            vae.to(device)
             with torch.no_grad():
-                decoded = vae.decode(latents.to("cpu", torch.float32) / scaling).sample
-            image = VaeImageProcessor(vae_scale_factor=8).postprocess(decoded, output_type="pil")[0]
+                decoded = vae.decode(latents.to(device, torch.float32) / scaling).sample
+            image = VaeImageProcessor(vae_scale_factor=8).postprocess(
+                decoded.cpu(), output_type="pil"
+            )[0]
         finally:
             del vae
-            gc.collect()
+            release_gpu_memory(torch)
         return image.convert("RGB")
 
     @staticmethod
@@ -289,6 +304,50 @@ def wait_for_gpu_memory(torch: Any, needed: int = GPU_MEMORY_NEEDED) -> bool:
         if total < needed or time.monotonic() >= deadline:
             LOGGER.warning(
                 "Only %.1f GB of GPU memory is free; painting in low-memory mode.", free / 1024**3
+            )
+            return False
+        time.sleep(1)
+
+
+def available_memory() -> int | None:
+    """Bytes the system can still commit (RAM plus page file), or None if unknown."""
+    if sys.platform != "win32":
+        try:
+            return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        except (AttributeError, OSError, ValueError):
+            return None
+    import ctypes
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [
+            ("length", ctypes.c_ulong),
+            ("memory_load", ctypes.c_ulong),
+            ("total_physical", ctypes.c_ulonglong),
+            ("available_physical", ctypes.c_ulonglong),
+            ("total_page_file", ctypes.c_ulonglong),
+            ("available_page_file", ctypes.c_ulonglong),
+            ("total_virtual", ctypes.c_ulonglong),
+            ("available_virtual", ctypes.c_ulonglong),
+            ("available_extended_virtual", ctypes.c_ulonglong),
+        ]
+
+    status = MemoryStatus()
+    status.length = ctypes.sizeof(MemoryStatus)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None
+    return status.available_page_file
+
+
+def wait_for_free_ram(needed: int = RAM_NEEDED) -> bool:
+    """Wait briefly for enough free memory to load the model; False if there is not."""
+    deadline = time.monotonic() + GPU_WAIT_SECONDS
+    while True:
+        available = available_memory()
+        if available is None or available >= needed:
+            return True
+        if time.monotonic() >= deadline:
+            LOGGER.warning(
+                "Only %.1f GB of memory is free; not loading the painter.", available / 1024**3
             )
             return False
         time.sleep(1)

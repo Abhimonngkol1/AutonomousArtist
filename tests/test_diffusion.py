@@ -31,6 +31,12 @@ PLAN = ArtworkPlan.model_validate(
 )
 
 
+@pytest.fixture(autouse=True)
+def plenty_of_ram(monkeypatch):
+    """Tests must not depend on how much memory this machine has free."""
+    monkeypatch.setattr("studio.backends.diffusion.available_memory", lambda: 16 * 1024**3)
+
+
 class FakeTorch:
     class cuda:
         @staticmethod
@@ -279,3 +285,19 @@ def test_models_load_from_the_cache_before_trying_the_internet() -> None:
 
     assert _from_pretrained(loader, "m", dtype="x") == "downloaded"
     assert calls == [(True, "fp16"), (True, None), (False, "fp16")]
+
+
+def test_too_little_free_memory_keeps_the_sketch_instead_of_crashing(monkeypatch) -> None:
+    from studio.backends import diffusion
+
+    backend = DiffusionImageBackend(DiffusionConfig())
+    monkeypatch.setattr(diffusion, "available_memory", lambda: 1024**3)
+    monkeypatch.setattr(diffusion, "GPU_WAIT_SECONDS", 0)
+    monkeypatch.setattr(diffusion, "_import_torch", lambda: FakeGpu(free_gb=3.2))
+
+    def never(*args, **kwargs):
+        raise AssertionError("the model must not be loaded")
+
+    monkeypatch.setattr(backend, "_run", never)
+    image = Image.open(BytesIO(backend.render(PLAN, 256)))
+    assert image.getpixel((128, 102))[0] > 200  # the unpainted sketch's orange sun
