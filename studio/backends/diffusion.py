@@ -121,7 +121,7 @@ class DiffusionImageBackend:
         try:
             pipe = StableDiffusionImg2ImgPipeline.from_pretrained(
                 self.config.model,
-                torch_dtype=dtype,
+                dtype=dtype,
                 variant="fp16",  # half the download; upcast when running in fp32
                 safety_checker=None,
                 requires_safety_checker=False,
@@ -129,7 +129,7 @@ class DiffusionImageBackend:
         except (OSError, ValueError):
             pipe = StableDiffusionImg2ImgPipeline.from_pretrained(
                 self.config.model,
-                torch_dtype=dtype,
+                dtype=dtype,
                 safety_checker=None,
                 requires_safety_checker=False,
             )
