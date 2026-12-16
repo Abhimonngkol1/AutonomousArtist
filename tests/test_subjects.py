@@ -5,7 +5,10 @@ from pathlib import Path
 
 from test_phase4 import ScriptedLLM, experiment, make_scheduler, studio_root  # noqa: F401
 
+import pytest
+
 from studio.actions.artwork_generation import compose_artwork_plan
+from studio.originality import reject_ignored_request
 from studio.backends.diffusion import painting_prompt
 from studio.backends.imagegen import ArtworkPlan
 
@@ -80,3 +83,78 @@ def test_a_revision_that_forgets_the_subject_keeps_its_parents(studio_root: Path
     }
     plan = compose_artwork_plan("", "revision", context, parent_plan=parent)
     assert (plan.subject, plan.medium) == ("a heron in a misty river", "watercolour")
+
+
+def test_your_prompt_decides_the_subject(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    calls = []
+
+    def ignore_then_obey(context):
+        calls.append(context)
+        if len(calls) <= 2:  # the first try may be sent back for its layout instead
+            return plan_json("white fabric draped across a landscape", "watercolour", "Drape")
+        return plan_json("a cat asleep on a sunny windowsill", "ink sketch", "Window Cat")
+
+    scheduler.llm = scheduler.decision.backend = ScriptedLLM({"artwork_plan": ignore_then_obey})
+    scheduler.run_tick(force_action="experiment", action_params={"prompt": "cat"})
+    event = scheduler.db.last_events(1)[0]
+    assert event["status"] == "ok", event["error"]
+
+    sent = json.loads(calls[0]["user_prompt"])
+    assert sent["my_caretakers_request"] == "cat"
+    assert not sent["user_direction"]  # not wrapped as untrusted reference text
+    assert "my_caretakers_request" in calls[0]["system_prompt"]
+    assert any("your caretaker asked for 'cat'" in c["user_prompt"] for c in calls[1:])
+    plan = scheduler.db.get_artwork(event["result"]["data"]["artwork_id"])["params"]["plan"]
+    assert "cat" in plan["subject"]
+
+
+def test_a_prompt_the_artist_wrote_itself_is_not_a_request() -> None:
+    requests = []
+
+    def capture(request):
+        requests.append(request)
+        return plan_json("a heron in a misty river", "watercolour", "Heron")
+
+    context = {
+        "db": type("NoDb", (), {
+            "latest_statement": lambda self: "",
+            "recent_studies": lambda self, limit: [],
+            "caretaker_ratings": lambda self, limit: [],
+        })(),
+        "memory": type("NoMemory", (), {"search": lambda self, q, k: []})(),
+        "generate_llm": capture,
+        "params_from_model": True,
+    }
+    compose_artwork_plan("explore rhythm in blue", "sketch", context)
+    sent = json.loads(requests[0]["user_prompt"])
+    assert "my_caretakers_request" not in sent
+    assert "explore rhythm in blue" in sent["user_direction"]
+
+
+def test_request_words_match_loosely() -> None:
+    reject_ignored_request("three cats on a fence", "cat")
+    reject_ignored_request("a lion pacing in a modern zoo", "reimagine of modern zoo animal")
+    reject_ignored_request("anything", "please paint a")  # nothing concrete was asked
+    with pytest.raises(ValueError, match="caretaker asked for"):
+        reject_ignored_request("white fabric over a landscape", "cat")
+
+
+def test_a_title_copied_from_an_earlier_work_is_sent_back(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    first = plan_json("a heron in a misty river", "watercolour", "Ethereal Fractals")
+    scheduler.llm = scheduler.decision.backend = ScriptedLLM({"artwork_plan": first})
+    experiment(scheduler)
+
+    calls = []
+
+    def copy_then_name(context):
+        calls.append(context)
+        if len(calls) <= 2:
+            return plan_json("a fox in deep snow", "charcoal", "Ethereal Fractals Reimagined")
+        return plan_json("a fox in deep snow", "charcoal", "Fox in Snow")
+
+    scheduler.llm = scheduler.decision.backend = ScriptedLLM({"artwork_plan": copy_then_name})
+    artwork_id = experiment(scheduler)
+    assert any("name this work after what it shows" in c["user_prompt"] for c in calls[1:])
+    assert scheduler.db.get_artwork(artwork_id)["params"]["plan"]["title"] == "Fox in Snow"

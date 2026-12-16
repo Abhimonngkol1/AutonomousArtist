@@ -193,7 +193,8 @@ class StubLLM:
             return json.dumps(
                 {
                     "title": (
-                        (f"Quiet Forms Study {number}" if variant else "Quiet Forms Study")
+                        # A title of its own, not a copy of an earlier one's opening.
+                        (f"Study {number}: Quiet Forms" if variant else "Quiet Forms Study")
                         if stage == "sketch"
                         else "Layered Quiet Forms"
                     ),

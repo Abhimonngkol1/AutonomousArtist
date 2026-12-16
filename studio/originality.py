@@ -233,6 +233,63 @@ def reject_own_title(title: str, own_titles: list[str]) -> None:
             )
 
 
+def _title_opening(title: str) -> str:
+    """The first two words of a title, which a small model keeps copying."""
+    words = ["".join(ch for ch in word if ch.isalnum()) for word in title.casefold().split()]
+    words = [word for word in words if word]
+    return " ".join(words[:2]) if len(words) >= 2 else ""
+
+
+def reject_reused_title_opening(title: str, own_titles: list[str]) -> None:
+    """Refuse a title that starts like a recent one ("Ethereal Fractals Reimagined XXIV").
+
+    Numbering a copied title keeps it unique but says nothing about the picture,
+    so the model is asked to name what this work shows instead.
+    """
+    opening = _title_opening(title)
+    for used in own_titles:
+        if opening and opening == _title_opening(used):
+            raise ValueError(
+                f"your title starts like your earlier work '{used[:120]}'; "
+                "name this work after what it shows"
+            )
+
+
+_REQUEST_FILLER = {
+    "the", "and", "for", "with", "from", "into", "onto", "about", "please", "paint",
+    "draw", "make", "create", "picture", "painting", "drawing", "sketch", "image",
+    "artwork", "some", "that", "this", "very", "like", "want", "show", "showing",
+}
+
+
+def _request_words(text: str) -> set[str]:
+    words = ("".join(ch for ch in word if ch.isalnum()) for word in text.casefold().split())
+    return {word for word in words if len(word) >= 3 and word not in _REQUEST_FILLER}
+
+
+def reject_ignored_request(subject: str, request: str) -> None:
+    """Refuse a subject that shows none of what the caretaker asked for.
+
+    A request for "cat" must put a cat in the subject; words match on their
+    first four letters, so "cats" or "cat's" still counts.
+    """
+    wanted = _request_words(request)
+    if not wanted:
+        return
+    shown = _request_words(subject)
+
+    def same_word(first: str, second: str) -> bool:
+        length = min(4, len(first), len(second))  # words are at least three letters
+        return first[:length] == second[:length]
+
+    if any(same_word(word, other) for word in wanted for other in shown):
+        return
+    raise ValueError(
+        f"your caretaker asked for '{request[:120]}', but your subject does not show it; "
+        "make that the subject of the picture"
+    )
+
+
 def unused_title(title: str, own_titles: list[str]) -> str:
     """Return the title, numbered ("... II", "... III") if the studio already used it."""
     used = {" ".join(t.casefold().split()) for t in own_titles}
