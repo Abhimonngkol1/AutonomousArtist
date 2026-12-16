@@ -80,7 +80,7 @@ def test_spline_passes_through_its_points() -> None:
     "op",
     [
         {"kind": "gradient", "points": [[0, 0], [10, 10]]},  # no colour at all
-        {"kind": "blob", "points": [[0, 0], [10, 10]], "fill": "#ffffff"},
+        {"kind": "blob", "points": [[0, 0], [10, 10], [20, 20], [30, 30]] * 9, "fill": "#ffffff"},  # too many points
         {"kind": "stroke", "points": [[0, 0], [10, 10]]},
         {"kind": "glow", "points": [[0, 0], [10, 10]], "fill": "#fff", "opacity": 0.5},
         {"kind": "curve", "points": [[0, 0], [10, 10]], "fill": "#ffffff", "opacity": 0},
@@ -165,3 +165,11 @@ def test_a_balanced_plan_is_left_alone() -> None:
         {"kind": "rectangle", "points": [[600, 600], [900, 900]], "fill": "#00ff00"},
     ])
     assert fit_to_canvas(plan) is plan
+
+
+def test_a_two_point_blob_or_polygon_becomes_a_box_shape() -> None:
+    from studio.backends.imagegen import DrawingOperation
+
+    blob = DrawingOperation.model_validate({"kind": "blob", "points": [[0, 0], [100, 100]], "fill": "#ff0000"})
+    polygon = DrawingOperation.model_validate({"kind": "polygon", "points": [[0, 0], [100, 100]], "fill": "#ff0000"})
+    assert blob.kind == "ellipse" and polygon.kind == "rectangle"

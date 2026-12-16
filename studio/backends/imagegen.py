@@ -69,6 +69,9 @@ class DrawingOperation(BaseModel):
                 data["points"] = [[min(xs), min(ys)], [max(xs), max(ys)]]
             except (TypeError, ValueError, IndexError):
                 pass
+        if kind in {"blob", "polygon"} and isinstance(points, list) and len(points) == 2:
+            # Two corners given for a rounded or closed shape: draw the shape in that box.
+            data["kind"] = "ellipse" if kind == "blob" else "rectangle"
         return data
 
     @model_validator(mode="after")
