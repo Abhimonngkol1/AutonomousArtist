@@ -24,6 +24,25 @@ MAX_PLAN_ATTEMPTS = 2
 ARTWORK_METADATA_RESERVE_BYTES = 64 * 1024
 
 
+def plan_reply_schema() -> dict[str, Any]:
+    """The schema the model's drawing plan must follow, with every shape coloured.
+
+    A shape's fill is optional in ``DrawingOperation`` (an outline alone can draw a
+    closed shape), but a small model held to the schema while it writes simply
+    leaves fill out, and a gradient, glow, blob, curve, stroke or line without one
+    is rejected. Asking for a colour on every shape makes it choose one.
+    """
+    schema = schema_requiring(ArtworkPlan, "subject", "medium")
+    operation = schema["$defs"]["DrawingOperation"]
+    fill = dict(operation["properties"]["fill"])
+    fill.pop("anyOf", None)
+    fill.pop("default", None)
+    colour = DrawingOperation.model_json_schema()["properties"]["fill"]["anyOf"][0]
+    operation["properties"] = {**operation["properties"], "fill": {**fill, **colour}}
+    operation["required"] = list(dict.fromkeys([*operation.get("required", []), "fill"]))
+    return schema
+
+
 def load_living_artist_names() -> list[str]:
     """Load the project blocklist; missing policy data is an explicit error."""
     content = files("studio").joinpath("living_artists.txt").read_text(encoding="utf-8")
@@ -476,7 +495,7 @@ def compose_artwork_plan(
             "task": "artwork_plan",
             "artwork_stage": stage,
             "response_format": "json",
-            "response_schema": schema_requiring(ArtworkPlan, "subject", "medium"),
+            "response_schema": plan_reply_schema(),
             "system_prompt": system_prompt,
             "user_prompt": json.dumps(request_data, ensure_ascii=False),
         }

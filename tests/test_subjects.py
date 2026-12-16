@@ -41,6 +41,12 @@ def test_the_planner_must_name_a_subject_and_medium(studio_root: Path) -> None:
     assert "recognisable" in request["system_prompt"]
     plan = scheduler.db.get_artwork(artwork_id)["params"]["plan"]
     assert plan["subject"] and plan["medium"]
+    # A small model held to the schema leaves optional colours out, so every
+    # shape must be given one (qwen left gradients and glows uncoloured).
+    operation = request["response_schema"]["$defs"]["DrawingOperation"]
+    assert "fill" in operation["required"]
+    assert operation["properties"]["fill"]["type"] == "string"
+    assert "anyOf" not in operation["properties"]["fill"]
 
 
 def test_a_recently_painted_subject_is_sent_back(studio_root: Path) -> None:
