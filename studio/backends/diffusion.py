@@ -160,8 +160,11 @@ class DiffusionImageBackend:
                 requires_safety_checker=False,
             )
         if self.config.lora:
-            pipe.load_lora_weights(self.config.lora)
+            pipe.load_lora_weights(self.config.lora, weight_name=self.config.lora_weight_name)
             pipe.fuse_lora()
+            # The LoRA is now merged into the weights; drop its separate copy, which
+            # otherwise stays loaded and fills a 4 GB GPU.
+            pipe.unload_lora_weights()
             pipe.scheduler = LCMScheduler.from_config(pipe.scheduler.config)
         pipe.set_progress_bar_config(disable=True)
         if torch.cuda.is_available():

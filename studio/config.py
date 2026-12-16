@@ -16,6 +16,8 @@ class DiffusionConfig(BaseModel):
     model: str = "stable-diffusion-v1-5/stable-diffusion-v1-5"
     # LCM-LoRA lets the model paint in a handful of steps; empty to turn it off.
     lora: str = "latent-consistency/lcm-lora-sdv1-5"
+    # The weights file inside the LoRA repository (needed to load it offline).
+    lora_weight_name: str = "pytorch_lora_weights.safetensors"
     # How much the model may change the sketch: 0 keeps it, 1 ignores it.
     strength: float = Field(default=0.55, ge=0.1, le=0.95)
     steps: int = Field(default=6, ge=1, le=50)
