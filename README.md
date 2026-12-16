@@ -534,6 +534,58 @@ Chevreul's *The Laws of Contrast of Colour*, Munsell's *A Color Notation*,
 Kandinsky's *Concerning the Spiritual in Art*, Crane's *Line and Form*, Dresser's
 *Principles of Decorative Design*, and Ruskin's *The Elements of Drawing*.
 
+**Reading for inspiration.** Not every book is about art. Poetry and nature
+writing are marked as *inspiration* books, which the artist reads for images and
+feelings rather than technique. It notes "what stayed with me" (light, colour,
+shapes, movement, mood) and an idea for a picture, and its next sketch paints
+that idea. When both kinds of book are waiting, it takes turns between them.
+What it reads also feeds the themes of its series.
+
+```bash
+python -m studio library add-inspiration                 # six public-domain books
+python -m studio library add-gutenberg 1322 --inspiration  # any book, as inspiration
+python -m studio library add-file poems.txt --title "Poems" --inspiration
+```
+
+The inspiration shelf: Emily Dickinson's *Poems*, John Muir's *My First Summer
+in the Sierra*, Tagore's *Gitanjali*, Gilbert White's *The Natural History of
+Selborne*, Whitman's *Leaves of Grass*, and Thoreau's *Walden*.
+
+### Layouts
+
+A small model tends to put every shape along the top of the canvas. So each new
+sketch is given one of eight named layouts: horizon, thirds, diagonal, centred,
+bands, columns, pattern, or frame. A layout is a short description plus the
+regions where the main shapes belong. Layouts rotate, so recent works don't
+share one. Layouts on works you liked come up more often. A plan that leaves
+the layout's regions empty is sent back once with the reason. A revision keeps
+its parent's layout, and the critic compares the picture with the intended
+layout.
+
+Two more safeguards spread a drawing over the canvas. Coordinates that look like
+0-512 pixels are scaled to the 0-1000 grid. A composition sitting entirely in
+one half is stretched to fill the canvas; full-canvas backgrounds are left as
+they are.
+
+### Progress and "How it was made"
+
+The panel's **Progress** tab answers "is the artist getting better?":
+
+- the average critique score of the last 10 works, against the 10 before;
+- how often a viewer who didn't know the title saw what was meant;
+- your 👍/👎 counts;
+- charts of critique score and novelty for every critiqued work, with a running
+  average (hover for a work's title and value);
+- the actions it chose in the last 14 days;
+- tables of its series and layouts.
+
+Every artwork card has a **How it was made** button. It follows the work from
+its first sketch to its latest revision. For each version it shows why the
+artist made it, its challenge, layout, series and canvas colour, the plan, the
+feedback a revision acted on, the critique and the blind viewer's verdict, the
+decision, and your opinion. Open one directly with
+`http://127.0.0.1:8765/#process-<artwork id>`.
+
 ### The artist's requests
 
 The artist cannot change its own tools, so it can write to you. There are two
