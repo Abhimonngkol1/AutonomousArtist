@@ -30,6 +30,10 @@ class DiffusionConfig(BaseModel):
     precision: Literal["auto", "fp16", "fp32"] = "auto"
     # Move parts of the model to the CPU between steps: slower, needs less VRAM.
     cpu_offload: bool = True
+    # GPU memory use. low: stream the model layer by layer (under 1 GB, leaves room
+    # for the LLM; on a 4 GB card about as fast). normal: whole parts at a time
+    # (about 2.6 GB). auto: normal when that much is free, else low.
+    gpu_memory: Literal["auto", "low", "normal"] = "auto"
 
 
 class BackendConfig(BaseModel):

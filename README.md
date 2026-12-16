@@ -705,6 +705,14 @@ so series come and go rather than taking over.
    `pending` and absent from the gallery, then `approve` it.
 6. Run `python -m studio reset` (no `--yes`) and confirm nothing was deleted.
 
+**GPU memory.** `gpu_memory: low` (this project's setting) streams the model to
+the GPU layer by layer: under 1 GB, so the LLM and the painter never collide on
+a 4 GB card, and on a GTX 1650 it is about as fast as `normal` (about 2.6 GB). With
+`auto` the painter waits up to 30 seconds for that much to be free, else uses low.
+If the GPU still runs out of memory, the painter frees it, tries again in low
+mode, and as a last resort keeps the artist's sketch unpainted. Models load from
+the local cache first; the internet is used only if files are missing.
+
 ## Development
 
 ```powershell

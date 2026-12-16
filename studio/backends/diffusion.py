@@ -16,6 +16,7 @@ from __future__ import annotations
 import gc
 import hashlib
 import logging
+import time
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
 
@@ -32,10 +33,18 @@ NATIVE_SIZE = 512
 # A painting this dark everywhere is the half-precision failure of some GPUs.
 BLACK_LEVEL = 8
 MAX_PROMPT_CHARS = 300
+# Free GPU memory the normal painting mode needs (it peaks near 2.6 GB). Less than
+# this, even after waiting for the LLM to let go of the GPU, means low-memory mode.
+GPU_MEMORY_NEEDED = int(2.8 * 1024**3)
+GPU_WAIT_SECONDS = 30
 
 
 class DiffusionUnavailableError(RuntimeError):
     """The diffusion backend cannot run on this machine as configured."""
+
+
+class OutOfGpuMemoryError(DiffusionUnavailableError):
+    """The GPU ran out of memory even in low-memory mode."""
 
 
 def painting_prompt(plan: ArtworkPlan, style: str) -> str:
@@ -66,16 +75,15 @@ class DiffusionImageBackend:
     def render(self, plan: ArtworkPlan, size: int) -> bytes:
         if not 64 <= size <= 1024:
             raise ValueError("Image size must be between 64 and 1024 pixels.")
-        try:
-            _import_torch()
-        except DiffusionUnavailableError as error:
-            # Keep the artist's work as a sketch rather than losing it; doctor
-            # (and the Health tab) report the missing painter.
-            LOGGER.warning("%s Saving the sketch unpainted.", error)
-            return self.sketcher.render(plan, size)
         with Image.open(BytesIO(self.sketcher.render(plan, NATIVE_SIZE))) as sketch:
             sketch = sketch.convert("RGB")
-        painting = self.paint(sketch, painting_prompt(plan, self.config.style), plan_seed(plan))
+        try:
+            painting = self.paint(sketch, painting_prompt(plan, self.config.style), plan_seed(plan))
+        except DiffusionUnavailableError as error:
+            # Keep the artist's work as a sketch rather than losing it; doctor
+            # (and the Health tab) report a missing painter.
+            LOGGER.warning("%s Saving the sketch unpainted.", error)
+            return self.sketcher.render(plan, size)
         if painting.size != (size, size):
             painting = painting.resize((size, size), Image.Resampling.LANCZOS)
         output = BytesIO()
@@ -83,21 +91,59 @@ class DiffusionImageBackend:
         return output.getvalue()
 
     def paint(self, sketch: Image.Image, prompt: str, seed: int) -> Image.Image:
-        """Paint over ``sketch``, falling back to full precision if half paints black."""
+        """Paint over ``sketch``.
+
+        Falls back to low-memory mode when the GPU is busy or runs out of memory,
+        and to full precision if half precision paints black.
+        """
         torch = _import_torch()
         use_half = (
             self.config.precision == "fp16"
             or (self.config.precision == "auto" and not self._half_precision_failed)
         ) and torch.cuda.is_available()
-        painting = self._run(torch, sketch, prompt, seed, half=use_half)
+        if self.config.gpu_memory == "auto":
+            low_memory = not wait_for_gpu_memory(torch)
+        else:
+            low_memory = self.config.gpu_memory == "low"
+        painting = self._attempt(torch, sketch, prompt, seed, use_half, low_memory)
+        if painting is None and not low_memory:
+            LOGGER.warning("The GPU ran out of memory; painting again in low-memory mode.")
+            low_memory = True
+            painting = self._attempt(torch, sketch, prompt, seed, use_half, low_memory)
+        if painting is None:
+            raise OutOfGpuMemoryError("The GPU ran out of memory even in low-memory mode.")
         if use_half and self.config.precision == "auto" and looks_black(painting):
             LOGGER.warning("Half precision painted a black image; retrying in full precision.")
             self._half_precision_failed = True
-            painting = self._run(torch, sketch, prompt, seed, half=False)
+            painting = self._run(torch, sketch, prompt, seed, half=False, low_memory=low_memory)
         return painting
 
-    def _run(self, torch: Any, sketch: Image.Image, prompt: str, seed: int, half: bool) -> Image.Image:
-        pipe = self._load(torch, half)
+    def _attempt(
+        self, torch: Any, sketch: Image.Image, prompt: str, seed: int, half: bool, low_memory: bool
+    ) -> Image.Image | None:
+        """One painting, or None if the GPU ran out of memory (then freed again)."""
+        out_of_memory = getattr(torch, "OutOfMemoryError", MemoryError)
+        failed = False
+        try:
+            return self._run(torch, sketch, prompt, seed, half=half, low_memory=low_memory)
+        except out_of_memory:
+            failed = True
+        # Freed only here, outside the except block: until then the error's traceback
+        # keeps the pipeline (and its GPU memory) alive, and the LLM could not load.
+        if failed:
+            release_gpu_memory(torch)
+        return None
+
+    def _run(
+        self,
+        torch: Any,
+        sketch: Image.Image,
+        prompt: str,
+        seed: int,
+        half: bool,
+        low_memory: bool = False,
+    ) -> Image.Image:
+        pipe = self._load(torch, half, low_memory)
         try:
             generator = torch.Generator("cpu").manual_seed(seed)
             result = pipe(
@@ -111,14 +157,38 @@ class DiffusionImageBackend:
                 # In half precision, stop before decoding: see _decode_full_precision.
                 output_type="latent" if half else "pil",
             )
-            if half:
+            if not half:
+                return result.images[0].convert("RGB")
+            if not low_memory:
                 return self._decode_full_precision(torch, pipe, result.images)
-            return result.images[0].convert("RGB")
+            latents = result.images.to("cpu")
+            scaling = pipe.vae.config.scaling_factor
         finally:
             del pipe
+            release_gpu_memory(torch)
+        return self._decode_on_cpu(torch, latents, scaling)
+
+    def _decode_on_cpu(self, torch: Any, latents: Any, scaling: float) -> Image.Image:
+        """Low-memory mode's decode: a separate full-precision VAE on the CPU.
+
+        The offloaded pipeline's own VAE cannot be switched to full precision
+        (its weights are streamed in half precision), and in half it paints black
+        on a GTX 1650. A 512-pixel decode on the CPU takes about 20 seconds.
+        """
+        from diffusers import AutoencoderKL
+        from diffusers.image_processor import VaeImageProcessor
+
+        vae = _from_pretrained(
+            AutoencoderKL.from_pretrained, self.config.model, subfolder="vae", dtype=torch.float32
+        )
+        try:
+            with torch.no_grad():
+                decoded = vae.decode(latents.to("cpu", torch.float32) / scaling).sample
+            image = VaeImageProcessor(vae_scale_factor=8).postprocess(decoded, output_type="pil")[0]
+        finally:
+            del vae
             gc.collect()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+        return image.convert("RGB")
 
     @staticmethod
     def _decode_full_precision(torch: Any, pipe: Any, latents: Any) -> Image.Image:
@@ -137,7 +207,7 @@ class DiffusionImageBackend:
         image = pipe.image_processor.postprocess(decoded.float(), output_type="pil")[0]
         return image.convert("RGB")
 
-    def _load(self, torch: Any, half: bool) -> Any:
+    def _load(self, torch: Any, half: bool, low_memory: bool = False) -> Any:
         try:
             from diffusers import LCMScheduler, StableDiffusionImg2ImgPipeline
         except ImportError as error:
@@ -151,21 +221,13 @@ class DiffusionImageBackend:
             # return NaN (a black image); letting cuDNN benchmark and pick its
             # kernels avoids them. Harmless on other GPUs.
             torch.backends.cudnn.benchmark = True
-        try:
-            pipe = StableDiffusionImg2ImgPipeline.from_pretrained(
-                self.config.model,
-                dtype=dtype,
-                variant="fp16",  # half the download; upcast when running in fp32
-                safety_checker=None,
-                requires_safety_checker=False,
-            )
-        except (OSError, ValueError):
-            pipe = StableDiffusionImg2ImgPipeline.from_pretrained(
-                self.config.model,
-                dtype=dtype,
-                safety_checker=None,
-                requires_safety_checker=False,
-            )
+        pipe = _from_pretrained(
+            StableDiffusionImg2ImgPipeline.from_pretrained,
+            self.config.model,
+            dtype=dtype,
+            safety_checker=None,
+            requires_safety_checker=False,
+        )
         if self.config.lora:
             pipe.load_lora_weights(self.config.lora, weight_name=self.config.lora_weight_name)
             pipe.fuse_lora()
@@ -175,12 +237,67 @@ class DiffusionImageBackend:
             pipe.scheduler = LCMScheduler.from_config(pipe.scheduler.config)
         pipe.set_progress_bar_config(disable=True)
         if torch.cuda.is_available():
+            if low_memory:
+                # Streams each layer to the GPU as it runs: under 1 GB, but slower.
+                # (Attention slicing on top of it paints NaN on a GTX 1650.)
+                pipe.enable_sequential_cpu_offload()
+                return pipe
             if self.config.cpu_offload:
                 pipe.enable_model_cpu_offload()
             else:
                 pipe.to("cuda")
             pipe.enable_attention_slicing()
         return pipe
+
+
+def _from_pretrained(loader: Any, model: str, **kwargs: Any) -> Any:
+    """Load from the local cache first, downloading only if the files are missing.
+
+    Checking the Hub on every painting is slow on a weak connection and can hang.
+    The fp16 variant is preferred (half the download; upcast when running in fp32).
+    """
+    last_error: Exception | None = None
+    for local_only in (True, False):
+        for variant in ("fp16", None):
+            options = {**kwargs, "local_files_only": local_only}
+            if variant:
+                options["variant"] = variant
+            try:
+                return loader(model, **options)
+            except (OSError, ValueError) as error:
+                last_error = error
+    assert last_error is not None
+    raise last_error
+
+
+def wait_for_gpu_memory(torch: Any, needed: int = GPU_MEMORY_NEEDED) -> bool:
+    """Wait briefly for enough free GPU memory; False means use low-memory mode.
+
+    The LLM runs on the same GPU and unloads just after its last answer, so the
+    memory is often still in use for a few seconds when the painter starts.
+    """
+    if not torch.cuda.is_available():
+        return True
+    mem_get_info = getattr(torch.cuda, "mem_get_info", None)
+    if mem_get_info is None:
+        return True
+    deadline = time.monotonic() + GPU_WAIT_SECONDS
+    while True:
+        free, total = mem_get_info()
+        if free >= needed:
+            return True
+        if total < needed or time.monotonic() >= deadline:
+            LOGGER.warning(
+                "Only %.1f GB of GPU memory is free; painting in low-memory mode.", free / 1024**3
+            )
+            return False
+        time.sleep(1)
+
+
+def release_gpu_memory(torch: Any) -> None:
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 
 def _import_torch() -> Any:

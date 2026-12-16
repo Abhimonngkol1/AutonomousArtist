@@ -71,7 +71,7 @@ def test_half_precision_that_paints_black_falls_back_to_full_precision(monkeypat
     backend = DiffusionImageBackend(DiffusionConfig(precision="auto"))
     calls = []
 
-    def fake_run(torch, sketch, prompt, seed, half):
+    def fake_run(torch, sketch, prompt, seed, half, low_memory=False):
         calls.append(half)
         return Image.new("RGB", (8, 8), "black" if half else "orange")
 
@@ -123,6 +123,93 @@ def test_doctor_reports_the_painter(tmp_path, monkeypatch) -> None:
     checks = {name: (ok, hint) for name, ok, hint in cli.collect_doctor_checks(config, db)}
     ok, hint = checks["image backend"]
     assert not ok and "torch" in hint and ".venv" in hint
+
+
+class FakeOutOfMemory(Exception):
+    pass
+
+
+class FakeGpu:
+    """A torch stand-in with a GPU whose free memory the test sets."""
+
+    OutOfMemoryError = FakeOutOfMemory
+
+    def __init__(self, free_gb: float):
+        self.free = int(free_gb * 1024**3)
+        self.emptied = 0
+        outer = self
+
+        class cuda:
+            @staticmethod
+            def is_available() -> bool:
+                return True
+
+            @staticmethod
+            def mem_get_info():
+                return outer.free, 4 * 1024**3
+
+            @staticmethod
+            def empty_cache() -> None:
+                outer.emptied += 1
+
+        self.cuda = cuda
+
+
+def test_out_of_gpu_memory_frees_it_and_paints_in_low_memory_mode(monkeypatch) -> None:
+    from studio.backends import diffusion
+
+    gpu = FakeGpu(free_gb=3.2)
+    backend = DiffusionImageBackend(DiffusionConfig())
+    modes = []
+
+    def fake_run(torch, sketch, prompt, seed, half, low_memory=False):
+        modes.append(low_memory)
+        if not low_memory:
+            raise FakeOutOfMemory("CUDA out of memory")
+        return Image.new("RGB", (8, 8), "orange")
+
+    monkeypatch.setattr(diffusion, "_import_torch", lambda: gpu)
+    monkeypatch.setattr(backend, "_run", fake_run)
+    painting = backend.paint(Image.new("RGB", (8, 8)), "p", 1)
+    assert painting.getpixel((0, 0)) == (255, 165, 0)
+    assert modes == [False, True]
+    assert gpu.emptied >= 1  # the failed pipeline's memory was handed back
+
+
+def test_a_busy_gpu_goes_straight_to_low_memory_mode(monkeypatch) -> None:
+    from studio.backends import diffusion
+
+    gpu = FakeGpu(free_gb=1.5)
+    monkeypatch.setattr(diffusion, "GPU_WAIT_SECONDS", 0)
+    backend = DiffusionImageBackend(DiffusionConfig())
+    modes = []
+
+    def fake_run(torch, sketch, prompt, seed, half, low_memory=False):
+        modes.append(low_memory)
+        return Image.new("RGB", (8, 8), "orange")
+
+    monkeypatch.setattr(diffusion, "_import_torch", lambda: gpu)
+    monkeypatch.setattr(backend, "_run", fake_run)
+    backend.paint(Image.new("RGB", (8, 8)), "p", 1)
+    assert modes == [True]
+    gpu.free = int(3.5 * 1024**3)  # plenty free, but the setting asks for low memory
+    low = DiffusionImageBackend(DiffusionConfig(gpu_memory="low"))
+    monkeypatch.setattr(low, "_run", fake_run)
+    low.paint(Image.new("RGB", (8, 8)), "p", 1)
+    assert modes == [True, True]
+
+
+def test_running_out_of_memory_twice_keeps_the_sketch(monkeypatch) -> None:
+    from studio.backends import diffusion
+
+    def always_out_of_memory(*args, **kwargs):
+        raise FakeOutOfMemory("CUDA out of memory")
+
+    backend = DiffusionImageBackend(DiffusionConfig())
+    monkeypatch.setattr(diffusion, "_import_torch", lambda: FakeGpu(free_gb=3.2))
+    monkeypatch.setattr(backend, "_run", always_out_of_memory)
+    image = Image.open(BytesIO(backend.render(PLAN, 256)))
+    assert image.getpixel((128, 102))[0] > 200  # the unpainted sketch's orange sun
 
 
 def test_black_detection() -> None:
@@ -177,3 +264,18 @@ def test_develop_compares_sketches_not_the_saved_painting(tmp_path, monkeypatch)
         sketch = tmp_path / artwork["params"]["sketch_path"]
         assert sketch.is_file() and sketch.name.endswith("-sketch.png")
         assert Image.open(tmp_path / artwork["path"]).getpixel((5, 5)) == (12, 200, 90)
+
+
+def test_models_load_from_the_cache_before_trying_the_internet() -> None:
+    from studio.backends.diffusion import _from_pretrained
+
+    calls = []
+
+    def loader(model, **options):
+        calls.append((options["local_files_only"], options.get("variant")))
+        if options["local_files_only"]:
+            raise OSError("not in the cache")
+        return "downloaded"
+
+    assert _from_pretrained(loader, "m", dtype="x") == "downloaded"
+    assert calls == [(True, "fp16"), (True, None), (False, "fp16")]

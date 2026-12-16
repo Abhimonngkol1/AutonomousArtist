@@ -34,6 +34,9 @@ backends:
     guidance: 7.0
     precision: auto
     cpu_offload: true
+    # low: under 1 GB of GPU memory, so qwen and the painter never collide on the
+    # 4 GB GTX 1650 (normal mode ran out of memory inside the studio).
+    gpu_memory: low
 
 memory:
   backend: stub
