@@ -1,7 +1,7 @@
 backends:
   llm: ollama
   vision: ollama
-  image: pillow
+  image: diffusers
   llm_model: qwen3:1.7b
   # qwen3 thinks by default and runs out of tokens before answering.
   llm_think: false
@@ -24,10 +24,12 @@ backends:
   # local Stable Diffusion 1.5 model; strength 0.1 keeps the sketch, 0.95 ignores it.
   diffusion:
     model: stable-diffusion-v1-5/stable-diffusion-v1-5
-    lora: latent-consistency/lcm-lora-sdv1-5
+    # Until the LCM speed-up finishes downloading: plain Stable Diffusion settings.
+    # With it: lora: latent-consistency/lcm-lora-sdv1-5, steps: 6, guidance: 1.5
+    lora: ""
     strength: 0.55
-    steps: 6
-    guidance: 1.5
+    steps: 20
+    guidance: 7.0
     precision: auto
     cpu_offload: true
 
