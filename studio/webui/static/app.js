@@ -372,6 +372,8 @@ function artCard(art) {
       art.prompt && el("div", { class: "small", text: `Prompt: ${art.prompt}` }),
       art.composition && el("div", { class: "small", text: `Composition: ${art.composition}` })),
   );
+  body.append(el("div", { class: "row" },
+    el("button", { onclick: () => guarded(() => showProcess(art.id)) }, "How it was made")));
   body.append(ratingRow(art));
   if (art.status === "pending") {
     body.append(el("div", { class: "row" },
@@ -558,7 +560,11 @@ $("consolidateBtn").addEventListener("click", () => guarded(async () => {
 guarded(async () => {
   await poll();
   await loadActions();
-  if (location.hash.length > 1) showTab(location.hash.slice(1));
+  const processLink = location.hash.match(/^#process-(\d+)$/);
+  if (processLink) {
+    showTab("artworks");
+    await showProcess(Number(processLink[1]));
+  } else if (location.hash.length > 1) showTab(location.hash.slice(1));
 });
 setInterval(poll, 2000);
 
@@ -688,4 +694,56 @@ async function loadProgress() {
       ? table(["Layout", "Works", "Average score", "👍", "👎"],
         r.layouts.map((x) => [x.name, String(x.works), fmt1(x.average_score), String(x.liked), String(x.disliked)]))
       : el("p", { class: "muted", text: "No works with a layout yet." })));
+}
+
+
+// ---------- process view ----------
+function closeProcess() { $("processView").classList.add("hidden"); }
+$("processClose").addEventListener("click", closeProcess);
+$("processView").addEventListener("click", (event) => { if (event.target.id === "processView") closeProcess(); });
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeProcess(); });
+
+function labelled(label, text) {
+  return text ? el("div", { class: "small step-line" }, el("strong", { text: `${label}: ` }), text) : null;
+}
+
+function processStep(step, index) {
+  const made = step.made_by || {};
+  const critique = step.critique || {};
+  const images = el("div", { class: "step-images" },
+    step.sketch_url && el("figure", {},
+      el("img", { src: step.sketch_url, alt: "sketch", onclick: () => showImage(step.sketch_url) }),
+      el("figcaption", { text: "Its sketch" })),
+    el("figure", {},
+      el("img", { src: step.image_url, alt: step.title, onclick: () => showImage(step.image_url) }),
+      el("figcaption", { text: step.sketch_url ? "The painting" : "The picture" })));
+  const verb = made.action === "develop" ? "Revised" : "Sketched";
+  const rating = step.caretaker_rating === 1 ? "You liked it" : step.caretaker_rating === -1 ? "You didn't like it" : null;
+  return el("div", { class: "step" },
+    el("div", { class: "step-head" },
+      el("span", { class: "step-number", text: String(index + 1) }),
+      el("strong", { text: `${verb}: ${step.title}` }),
+      el("span", { class: "muted small", text: ` #${step.id} · ${new Date(made.when).toLocaleString()}` })),
+    images,
+    el("div", { class: "step-text" },
+      labelled("Why it chose to", made.why),
+      labelled("Challenge", made.challenge),
+      labelled("Series", step.series),
+      labelled("Layout", made.layout && `${made.layout} (${made.layout_description})`),
+      labelled("Canvas colour", made.canvas_colour),
+      labelled("Acted on feedback", made.addressed_feedback && made.addressed_feedback.critique_summary),
+      labelled("Plan", step.composition),
+      labelled("Artist's note", step.artist_note),
+      step.critique && labelled("Critique", `${Number(critique.overall).toFixed(1)}/10. ${critique.summary || ""}`),
+      step.critique && labelled("A viewer who didn't know the title saw what was meant",
+        critique.matches_intent && `${critique.matches_intent}${critique.intent_gap ? `. Missed: ${critique.intent_gap}` : ""}`),
+      step.decision && labelled("Decided", `${step.decision.choice}. ${step.decision.reasoning || ""}`),
+      labelled("Your opinion", rating && `${rating}${step.caretaker_comment ? `: "${step.caretaker_comment}"` : ""}`)));
+}
+
+async function showProcess(artworkId) {
+  const r = await api.get(`/api/artworks/${artworkId}/process`);
+  $("processSteps").replaceChildren(...r.steps.map(processStep));
+  $("processView").classList.remove("hidden");
+  $("processClose").focus();
 }

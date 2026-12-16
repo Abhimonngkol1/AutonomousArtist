@@ -920,6 +920,28 @@ class Database:
         """Change one artwork's status."""
         self._update_artwork(artwork_id, {"status": status})
 
+    def artwork_children(self, artwork_id: int) -> list[dict[str, Any]]:
+        """Works developed directly from this one, oldest first."""
+        return self._query_artworks_ordered("parent_id = ?", (artwork_id,), "id ASC", 50)
+
+    def creation_event(self, artwork_id: int) -> dict[str, Any] | None:
+        """The experiment or develop event that made an artwork, with its reasoning."""
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT id, tick_id, ts, action, params_json, result_json, status, error, cost "
+                "FROM events WHERE action IN ('experiment', 'develop') "
+                "AND status = 'ok' AND json_extract(result_json, '$.data.artwork_id') = ? "
+                "ORDER BY id LIMIT 1",
+                (artwork_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            **dict(row),
+            "params": json.loads(row["params_json"]),
+            "result": json.loads(row["result_json"]),
+        }
+
     def artwork_lineage(self, artwork_id: int, max_depth: int = 100) -> list[dict[str, Any]]:
         """Return ancestors of an artwork, nearest parent first, guarding against cycles."""
         lineage: list[dict[str, Any]] = []

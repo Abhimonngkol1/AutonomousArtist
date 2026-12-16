@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from ..actions.research import read_research_queue
 from ..library import reading_status
+from ..layouts import LAYOUTS
 from ..progress import progress_report
 from ..series import series_progress
 from ..db import REQUEST_STATUSES
@@ -232,6 +233,46 @@ class StudioApp:
     def progress(self) -> dict[str, Any]:
         return progress_report(self._scheduler().db)
 
+    def process(self, artwork_id: int) -> dict[str, Any]:
+        """How a work came to be: every version from the first sketch to the latest."""
+        db = self._scheduler().db
+        artwork = db.get_artwork(artwork_id)
+        if artwork is None:
+            raise NotFound(f"artwork {artwork_id}")
+        chain = list(reversed(db.artwork_lineage(artwork_id))) + [artwork]
+        seen = {item["id"] for item in chain}
+        tip = artwork
+        while True:  # follow the newest revision forward
+            children = [c for c in db.artwork_children(int(tip["id"])) if c["id"] not in seen]
+            if not children:
+                break
+            tip = children[-1]
+            seen.add(tip["id"])
+            chain.append(tip)
+        steps = []
+        for item in chain:
+            view = self._artwork_view(item, db)
+            event = db.creation_event(int(item["id"]))
+            data = ((event or {}).get("result") or {}).get("data") or {}
+            layout = item["params"].get("layout")
+            view["made_by"] = {
+                "action": event["action"] if event else None,
+                "when": event["ts"] if event else item["created_at"],
+                "why": ((event or {}).get("result") or {}).get("reasoning") or "",
+                "challenge": data.get("creative_challenge"),
+                "layout": layout,
+                "layout_description": LAYOUTS[layout]["description"] if layout in LAYOUTS else None,
+                "canvas_colour": data.get("canvas_colour"),
+                "novelty_before_saving": data.get("novelty_before_saving"),
+                "addressed_feedback": data.get("addressed_feedback"),
+                "changes_from_parent": data.get("changes_from_parent"),
+            }
+            series_id = item.get("series_id")
+            series = db.get_series(int(series_id)) if series_id else None
+            view["series"] = series["theme"] if series else None
+            steps.append(view)
+        return {"artwork_id": artwork_id, "steps": steps}
+
     def events(self, limit: int) -> list[dict[str, Any]]:
         db = self._scheduler().db
         return [self._event_view(e) for e in reversed(db.last_events(max(1, min(limit, 500))))]
@@ -444,6 +485,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/artworks":
             status = query.get("status", [""])[0] or None
             self._dispatch(lambda: app.artworks(status, _int(query, "limit", 200)))
+        elif match := re.fullmatch(r"/api/artworks/(\d+)/process", path):
+            self._dispatch(lambda: app.process(int(match.group(1))))
         elif match := re.fullmatch(r"/api/artworks/(\d+)", path):
             self._dispatch(lambda: app.artwork(int(match.group(1))))
         elif path == "/api/events":

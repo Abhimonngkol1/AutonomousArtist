@@ -34,3 +34,19 @@ def test_progress_endpoint(panel: PanelClient) -> None:  # noqa: F811
     report = panel.get("/api/progress")
     assert report["summary"]["works_made"] == 1
     assert set(report) == {"works", "summary", "actions", "series", "layouts"}
+
+
+def test_process_follows_a_work_from_sketch_to_latest_revision(panel: PanelClient) -> None:  # noqa: F811
+    panel.run("experiment")
+    sketch = panel.get("/api/artworks")[0]["id"]
+    job = panel.run("develop", {"artwork_id": sketch})
+    revision = job["result"]["events"][0]["data"]["artwork_id"]
+
+    for start in (sketch, revision):
+        steps = panel.get(f"/api/artworks/{start}/process")["steps"]
+        assert [s["id"] for s in steps] == [sketch, revision]
+    first, second = steps
+    assert first["made_by"]["action"] == "experiment" and first["made_by"]["challenge"]
+    assert first["made_by"]["layout_description"]
+    assert second["made_by"]["action"] == "develop"
+    assert panel.request("GET", "/api/artworks/999/process")[0] == 404
