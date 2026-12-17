@@ -112,6 +112,7 @@ def test_novelty_drops_when_a_near_duplicate_is_added(studio_root: Path, monkeyp
 
     # Experiments normally refuse near-duplicates; switch that off to test critique.
     monkeypatch.setattr(experiment_module, "MIN_SKETCH_NOVELTY", 0.0)
+    monkeypatch.setattr(experiment_module, "MIN_LAST_TRY_NOVELTY", 0.0)
     scheduler = make_scheduler(studio_root)
     first = experiment(scheduler)
     plan = scheduler.db.get_artwork(first)["params"]["plan"]
@@ -129,6 +130,20 @@ def test_novelty_drops_when_a_near_duplicate_is_added(studio_root: Path, monkeyp
     assert second_critique["novelty"] < 0.05
     assert second_critique["nearest_artwork_id"] == first
     assert second_critique["scores"]["originality"] < first_critique["scores"]["originality"]
+
+
+def test_the_last_try_accepts_a_sketch_only_slightly_too_close(studio_root: Path, monkeypatch) -> None:
+    """Live loop: 7 experiments in a row were lost on a last try with novelty 0.20-0.28."""
+    import studio.actions.experiment as experiment_module
+
+    scheduler = make_scheduler(studio_root)
+    experiment(scheduler)
+    nearest = scheduler.db.list_artworks(limit=1)[0]
+    for novelty, status in ((0.25, "ok"), (0.1, "error")):
+        monkeypatch.setattr(experiment_module, "plan_novelty", lambda plan, ctx, n=novelty: (n, nearest))
+        scheduler.db.set_state("energy", "100")
+        scheduler.run_tick(force_action="experiment")
+        assert last_event(scheduler)["status"] == status
 
 
 def test_assigned_canvas_colour_lets_a_repetitive_model_make_new_work(studio_root: Path) -> None:

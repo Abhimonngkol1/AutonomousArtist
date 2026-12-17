@@ -5,6 +5,7 @@ from typing import Any
 
 from ..actions.base import ActionResult, StubAction
 from ..originality import (
+    MIN_LAST_TRY_NOVELTY,
     MIN_SKETCH_NOVELTY,
     own_recent_titles,
     pick_canvas_colour,
@@ -71,11 +72,12 @@ class ExperimentAction(StubAction):
             plan = plan.model_copy(update={"title": unused_title(title, own_titles)})
             novelty, nearest = plan_novelty(plan, ctx)
             measured["novelty"] = novelty
-            if novelty < MIN_SKETCH_NOVELTY and nearest is not None:
+            needed = MIN_LAST_TRY_NOVELTY if final_attempt else MIN_SKETCH_NOVELTY
+            if novelty < needed and nearest is not None:
                 nearest_title = (nearest["params"].get("plan") or {}).get("title") or "untitled"
                 raise ValueError(
                     f"this sketch looks too much like your artwork {nearest['id']} "
-                    f"'{nearest_title}' (novelty {novelty:.2f}, need {MIN_SKETCH_NOVELTY}); "
+                    f"'{nearest_title}' (novelty {novelty:.2f}, need {needed}); "
                     "change the palette, the shapes, and where they go"
                 )
             return plan

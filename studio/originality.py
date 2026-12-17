@@ -23,6 +23,10 @@ from .backends.imagegen import ArtworkPlan
 
 # A new sketch must differ at least this much from every past work (0-1).
 MIN_SKETCH_NOVELTY = 0.3
+# On the last try a sketch only has to be this new: losing the whole work over a
+# picture slightly too close (novelty 0.20-0.28 in the live loop) cost more than it
+# saved. A near-copy is still refused, and critique still scores novelty.
+MIN_LAST_TRY_NOVELTY = 0.2
 # Uncritiqued drafts are compared too (critiqued works keep a stored fingerprint).
 RECENT_DRAFTS_COMPARED = 5
 # The gate asks "is this different from what I have been making lately?". Comparing
