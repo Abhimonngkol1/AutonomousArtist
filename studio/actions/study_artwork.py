@@ -44,13 +44,17 @@ class StudyArtworkAction(StubAction):
         db = ctx["db"]
         project_root: Path = ctx["project_root"]
         requested_id = params.get("source_id")
-        if requested_id is None:
+        source = None
+        if requested_id is not None:
+            source = db.get_source(int(requested_id))
+            if source and (db.get_study(int(requested_id)) or not source.get("local_path")):
+                source = None
+        # The artist often names a Wikipedia page or a picture it already studied;
+        # study the next waiting picture instead of wasting the visit.
+        passed_over = requested_id if requested_id is not None and source is None else None
+        if source is None:
             candidates = db.unstudied_sources(limit=1)
             source = candidates[0] if candidates else None
-        else:
-            source = db.get_source(int(requested_id))
-            if source and db.get_study(int(requested_id)):
-                source = None
         if source is None or not source.get("local_path"):
             return ActionResult(
                 status="skipped",
@@ -142,6 +146,7 @@ class StudyArtworkAction(StubAction):
                 "notes": notes,
                 "embedding_model": embedder.model_name,
                 "embedding_dimensions": len(embedding),
+                **({"passed_over_source_id": passed_over} if passed_over is not None else {}),
             },
             artifacts=[str(image_path)],
         )

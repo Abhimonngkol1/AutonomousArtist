@@ -354,6 +354,34 @@ def test_study_action_saves_vision_notes_embedding_and_memory(studio_root: Path)
     assert db.get_study(source_id) is not None
 
 
+def test_study_of_a_page_without_a_picture_studies_a_waiting_picture(studio_root: Path) -> None:
+    """Live run: the artist asked to study Wikipedia pages and studied pictures, and
+    every such visit was skipped while unstudied museum pictures waited."""
+    config, config_path = load_config(studio_root / "config.yaml")
+    image_path = studio_root / "data" / "sources" / "local-art.png"
+    create_png(image_path)
+    db = Database(studio_root / "data" / "studio.db")
+    db.initialize()
+    page_id, _ = db.add_source(
+        "wikipedia", "page-1", "Abstract art", None, "https://en.wikipedia.org/wiki/Abstract_art",
+        "CC BY-SA 4.0", None,
+    )
+    picture_id, _ = db.add_source(
+        "local", "sample-source", "Sample artwork", None, image_path.as_uri(),
+        "User-provided local image; rights not verified", str(image_path.relative_to(studio_root)),
+    )
+    scheduler = Scheduler(config, config_path.parent, db=db, memory=StubSemanticMemory(db))
+    scheduler.initialize()
+    scheduler.vision = StubVision()
+    scheduler.image_embedder = PixelGridEmbedder()
+    scheduler.run_tick(force_action="study_artwork", action_params={"source_id": page_id})
+
+    event = db.last_events(1)[0]
+    assert event["status"] == "ok", event["result"]["summary"]
+    assert event["result"]["data"]["passed_over_source_id"] == page_id
+    assert db.get_study(picture_id) is not None
+
+
 def test_study_action_precondition_requires_unstudied_saved_image(
     studio_root: Path,
 ) -> None:
