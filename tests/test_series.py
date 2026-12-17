@@ -128,3 +128,16 @@ def test_series_challenge_reads_as_sentences() -> None:
 
     text = series_challenge({"works_made": 0, "planned": 3, "theme": "Tides", "goal": "Merge textiles and form"})
     assert "Merge textiles and form. Keep" in text
+
+
+def test_each_series_has_its_own_catalogue_in_the_gallery(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    start(scheduler, theme="Harbour lights", size=3)
+    first = experiment(scheduler)  # the gallery rebuilds itself after the sketch
+    page = (studio_root / "data" / "gallery" / "series.html").read_text(encoding="utf-8")
+    assert "Harbour lights" in page and "open" in page
+    assert f"#{first} · part 1" in page
+    assert "1 of 3 planned works" in page
+    assert 'href="series.html"' in (studio_root / "data" / "gallery" / "index.html").read_text(
+        encoding="utf-8"
+    )

@@ -41,6 +41,8 @@ HEAVY_ACTIONS = {"seek_inspiration", "study_artwork", "experiment", "develop"}
 NON_CHOICE_EVENTS = {"consolidation", "approve", "reject"}
 # Actions that need the internet (museum APIs, Wikipedia).
 ONLINE_ACTIONS = ("seek_inspiration", "research")
+# Actions after which the gallery (and its series catalogue) is rebuilt.
+GALLERY_ACTIONS = {"experiment", "develop", "critique", "start_series", "end_series"}
 # Mood turns restless a little before boredom blocks an action.
 RESTLESS_FRACTION = 0.8
 # After this many research visits in a row find nothing new, research rests...
@@ -758,6 +760,11 @@ class Scheduler:
         self.db.finish_tick(tick_id, action_name, status)
         if not dry_run:
             self._update_mood()
+        if status == "ok" and action_name in GALLERY_ACTIONS:
+            try:  # keep data/gallery/series.html current; a failure must not lose the tick
+                build_gallery(self.project_root, self.db)
+            except Exception as gallery_error:  # noqa: BLE001
+                self.logger.tick(tick_id, action_name, status, f"gallery not rebuilt: {gallery_error}", None)
         self.logger.tick(tick_id, action_name, status, result.summary, error)
         if tick_id % self.config.scheduler.consolidation_interval == 0:
             self._run_scheduled_consolidation(tick_id)
