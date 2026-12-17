@@ -97,6 +97,7 @@ def test_a_blocked_search_falls_back_to_wikipedia() -> None:
 
     client = WebFirstClient(WebResearchClient(web), Wikipedia())
     assert [c.title for c in client.candidates("hatching")] == ["Hatching"]
+    assert "DuckDuckGo blocked" in client.last_web_error  # recorded with the research
 
 
 def test_research_goes_deeper_into_a_covered_topic_on_the_web(studio_root: Path) -> None:

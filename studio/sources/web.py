@@ -221,11 +221,16 @@ class WebFirstClient:
     def __init__(self, web: WebResearchClient, wikipedia):
         self.web = web
         self.wikipedia = wikipedia
+        # Why the last web search failed, if it did: research records it, so the
+        # watchdog can see when the web is never reached (DuckDuckGo's bot check).
+        self.last_web_error: str | None = None
 
     def candidates(self, query: str, skip_page_ids: Collection[str] = (), limit: int = 8):
+        self.last_web_error = None
         try:
             return self.web.candidates(query, skip_page_ids, limit)
         except SourceRequestError as web_error:
+            self.last_web_error = str(web_error)[:300]
             try:
                 return self.wikipedia.candidates(query, skip_page_ids, limit)
             except SourceRequestError:

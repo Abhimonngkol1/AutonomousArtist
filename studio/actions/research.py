@@ -332,6 +332,7 @@ class ResearchAction(StubAction):
                 "takeaway": result.takeaway,
                 "next_topic_queued": queued,
                 "why_this_page": why,
+                "web_search_failed": getattr(client, "last_web_error", None),
                 "can_apply_with_my_abilities": result.can_apply_with_my_abilities,
                 "improvement_request": request,
             },
