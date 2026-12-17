@@ -11,6 +11,10 @@ There are two kinds of message:
 - an **opinion** request: a question for you, optionally about one of its
   artworks. Your reply reaches the artist when it next reflects.
 
+A third kind, **system**, is not from the artist: the watchdog (Claude Code,
+checking the studio's errors and skips) files it when something needs you to
+fix the machine or the setup. The artist never sees these.
+
 Requests are not an action it can pick when bored: they come only out of
 reflection, research, and reading. Answered requests are not asked again.
 """
@@ -162,6 +166,14 @@ def request_other(
     return _file(db, ask, why, source, "ability")
 
 
+def request_system_fix(db: Database, ask: str, why: str, source: str = "watchdog") -> dict[str, Any]:
+    """A fix only you can make to the system, filed by the watchdog, not the artist."""
+    ask = " ".join(ask.split())[:MAX_ASK_CHARS]
+    if not ask:
+        raise ValueError("A system request needs an ask.")
+    return _file(db, ask, " ".join(why.split())[:MAX_WHY_CHARS], source, "system")
+
+
 def _artwork_named_in(db: Database, text: str) -> int | None:
     """The recent artwork whose title appears in the text (longest title wins)."""
     lowered = text.casefold()
@@ -197,7 +209,8 @@ def ask_opinion(
 
 
 def requests_for_prompt(db: Database, limit: int = 10) -> list[dict[str, Any]]:
-    """The artist's own requests and your answers, for its prompts."""
+    """The artist's own requests and your answers, for its prompts (no system fixes)."""
+    own = [r for r in db.list_requests(limit=limit * 5) if r.get("kind") != "system"]
     return [
         {
             "kind": request.get("kind", "ability"),
@@ -207,5 +220,5 @@ def requests_for_prompt(db: Database, limit: int = 10) -> list[dict[str, Any]]:
             "your_caretakers_reply": request["reply"] or None,
             "times_felt": request["times_felt"],
         }
-        for request in db.list_requests(limit=limit)
+        for request in own[:limit]
     ]

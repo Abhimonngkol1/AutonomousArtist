@@ -15,6 +15,8 @@ from .backends.llm import StubLLM, create_llm_backend
 from .config import load_config
 from .db import Database, utc_now
 from .gallery import build_gallery
+from .health import health_report
+from .improvement_requests import request_system_fix
 from .memory.consolidate import consolidate
 from .memory.diary import Diary
 from .memory.semantic import create_memory
@@ -47,6 +49,15 @@ def _parser() -> argparse.ArgumentParser:
     subparsers.add_parser("status", help="Show state, caps, and artwork counts")
     events_parser = subparsers.add_parser("events", help="Show recent events")
     events_parser.add_argument("--last", type=int, default=20)
+    health_parser = subparsers.add_parser(
+        "health", help="Which actions keep failing or being skipped lately (JSON)"
+    )
+    health_parser.add_argument("--last", type=int, default=100, help="events to check")
+    system_parser = subparsers.add_parser(
+        "system-request", help="File a system fix for the caretaker (shown in the panel)"
+    )
+    system_parser.add_argument("ask", help="what the caretaker needs to do")
+    system_parser.add_argument("--why", default="", help="what goes wrong without it")
     sources_parser = subparsers.add_parser("sources", help="Show saved source provenance")
     sources_parser.add_argument("--last", type=int, default=20)
     requests_parser = subparsers.add_parser(
@@ -543,6 +554,15 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "events":
             scheduler.initialize()
             _show_events(db, args.last)
+        elif args.command == "health":
+            scheduler.initialize()
+            if args.last < 1:
+                raise ValueError("--last must be at least 1")
+            print(json.dumps(health_report(db, args.last), indent=2, ensure_ascii=False))
+        elif args.command == "system-request":
+            scheduler.initialize()
+            filed = request_system_fix(db, args.ask, args.why)
+            print(f"Request {filed['request_id']}: {filed['result']}")
         elif args.command == "sources":
             scheduler.initialize()
             if args.last < 1:

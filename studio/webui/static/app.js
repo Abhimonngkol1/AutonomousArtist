@@ -455,16 +455,23 @@ function requestCard(request) {
     await loadRequests();
   });
   const opinion = request.kind === "opinion";
-  reply.placeholder = opinion ? "Your answer to the artist" : "Reply to the artist (optional)";
+  // A system request comes from the watchdog (Claude Code), not the artist,
+  // and the artist never sees it: it is a fix only you can make.
+  const system = request.kind === "system";
+  reply.placeholder = system ? "Note for the watchdog (optional)"
+    : opinion ? "Your answer to the artist" : "Reply to the artist (optional)";
   const choices = opinion
     ? [["done", "Send answer"], ["declined", "Dismiss"], ["open", "Reopen"]]
-    : [["approved", "Approve"], ["declined", "Decline"], ["done", "Mark done"], ["open", "Reopen"]];
+    : system
+      ? [["done", "Fixed"], ["declined", "Won't fix"], ["open", "Reopen"]]
+      : [["approved", "Approve"], ["declined", "Decline"], ["done", "Mark done"], ["open", "Reopen"]];
   const buttons = choices.filter(([status]) => status !== request.status)
     .map(([status, label]) => el("button", { onclick: () => answer(status) }, label));
   const art = request.artwork;
   return el("div", { class: "entry" },
     el("div", { class: "row" },
-      pill(opinion ? "asks your opinion" : "asks for an ability", opinion ? "info" : ""),
+      pill(system ? "system fix for you" : opinion ? "asks your opinion" : "asks for an ability",
+        system ? "bad" : opinion ? "info" : ""),
       pill(request.status, REQUEST_STATUS_CLASS[request.status] || ""),
       pill(`from ${request.source}`, ""),
       request.times_felt > 1 && pill(`felt ${request.times_felt} times`, "warn"),

@@ -37,6 +37,24 @@ README has the full design; this file holds what is easy to get wrong.
 - No motif library: each work starts fresh. Guidance on how to compose is fine; storing
   and reusing past content is not.
 
+## Watchdog
+The user asked Claude Code to keep checking the running studio and act on what goes
+wrong. Each check:
+1. Run `python -m studio health --last 100`. Compare with the last check (the
+   watchdog log below) so the same events are not handled twice.
+2. For each problem, find the cause in the events' tracebacks and the code.
+3. If the cause is in the code (a check that wastes tries, a prompt the model misreads,
+   a bug), fix it on `phase-4` with a test, run the whole suite, and commit. Prefer the
+   smallest change. Test risky changes on a scratch copy first.
+4. If only the user can fix it (machine memory, OneDrive, Ollama down, disk, a missing
+   model, a decision about the artist), file it with
+   `python -m studio system-request "<what to do>" --why "<what fails without it>"`.
+   It shows in the panel's Requests tab as "system fix for you"; the artist never sees it.
+5. Append one line per check to `data/logs/watchdog.log`: the time, the event range,
+   and what was fixed or filed (or "healthy").
+Never stop, restart or edit the user's running loop or panel; never delete data or
+artworks; never push. Respect the rules above: no motif library, nothing back into OneDrive.
+
 ## Known behaviour
 - Out of system memory, torch crashes the whole process (0xc0000005) and Ollama returns
   HTTP 500 (`cudaMalloc failed`). The painter checks free memory first and keeps the
