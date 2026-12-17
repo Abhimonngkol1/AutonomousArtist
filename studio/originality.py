@@ -246,11 +246,16 @@ TITLE_FROM_SUBJECT_WORDS = 6
 
 def title_from_subject(subject: str) -> str:
     """A short title naming what the picture shows: "a fox in deep snow" -> "Fox in Deep Snow"."""
-    clause = subject.replace(";", ",").split(",")[0]
-    words = [word.strip(".:!?\"'") for word in clause.split()]
-    words = [word for word in words if word]
-    while words and words[0].casefold() in {"a", "an", "the"}:
-        words.pop(0)
+    def words_of(text: str) -> list[str]:
+        words = [word.strip(".,;:!?\"'") for word in text.split()]
+        words = [word for word in words if word]
+        while words and words[0].casefold() in {"a", "an", "the"}:
+            words.pop(0)
+        return words
+
+    words = words_of(subject.replace(";", ",").split(",")[0])
+    if len(words) < 2:  # "A dynamic, layered composition" names nothing in its first clause
+        words = words_of(subject)
     words = words[:TITLE_FROM_SUBJECT_WORDS]
     while len(words) > 1 and words[-1].casefold() in _TITLE_SMALL_WORDS:
         words.pop()  # "Lighthouse on a Rocky Shore at" -> "... Rocky Shore"

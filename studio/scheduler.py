@@ -48,6 +48,7 @@ FRUITLESS_RESEARCH_VISITS = 2
 # ...until this many other events have happened (the artist kept asking for the
 # same covered themes, and a quarter of all ticks were skipped research).
 RESEARCH_REST_EVENTS = 10
+RESEARCH_REST_MAX = 50
 
 
 class Scheduler:
@@ -351,20 +352,27 @@ class Scheduler:
         self.db.set_state("mood", mood)
 
     def _fruitless_research(self) -> str | None:
-        """Why research should rest, if its last visits all found nothing new."""
-        events = self.db.last_events(RESEARCH_REST_EVENTS + 40)
+        """Why research should rest, if its last visits all found nothing new.
+
+        The rest grows with each fruitless visit in a row (10, 20, 30... events, up
+        to RESEARCH_REST_MAX): a fixed rest only delayed the next empty visit.
+        """
+        events = self.db.last_events(RESEARCH_REST_MAX + 200)
         visits = [i for i, event in enumerate(events) if event["action"] == "research"]
-        last = visits[-FRUITLESS_RESEARCH_VISITS:]
-        if len(last) < FRUITLESS_RESEARCH_VISITS:
+        fruitless = 0
+        for i in reversed(visits):
+            if events[i]["status"] != "skipped":
+                break
+            fruitless += 1
+        if fruitless < FRUITLESS_RESEARCH_VISITS:
             return None
-        if not all(events[i]["status"] == "skipped" for i in last):
-            return None
-        since = len(events) - 1 - last[-1]
-        if since >= RESEARCH_REST_EVENTS:
+        rest = min(RESEARCH_REST_EVENTS * (fruitless - FRUITLESS_RESEARCH_VISITS + 1), RESEARCH_REST_MAX)
+        since = len(events) - 1 - visits[-1]
+        if since >= rest:
             return None
         return (
-            f"your last {FRUITLESS_RESEARCH_VISITS} research visits found nothing new; "
-            f"do {RESEARCH_REST_EVENTS - since} other thing(s) first, and then research "
+            f"your last {fruitless} research visits found nothing new; "
+            f"do {rest - since} other thing(s) first, and then research "
             "a subject you have never looked into"
         )
 

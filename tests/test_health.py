@@ -67,3 +67,15 @@ def test_research_rests_after_visits_that_find_nothing_new(studio_root: Path) ->
     for _ in range(10):
         log(db, "read_book", "ok", "Read a part.")
     assert scheduler._fruitless_research() is None  # rested long enough
+
+
+def test_research_rests_longer_after_each_fruitless_visit(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    db = scheduler.db
+    for _ in range(4):  # four empty visits in a row: rest 30 events
+        log(db, "research", "skipped", "Nothing new to research: 'x'.")
+    for _ in range(25):
+        log(db, "read_book", "ok", "Read a part.")
+    assert "do 5 other thing(s)" in scheduler._fruitless_research()
+    log(db, "research", "ok", "Researched y.")  # a visit that found something resets it
+    assert scheduler._fruitless_research() is None

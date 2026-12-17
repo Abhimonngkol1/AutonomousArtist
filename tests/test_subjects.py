@@ -163,3 +163,10 @@ def test_titles_from_subjects() -> None:
     assert title_from_subject("a cat asleep on a sunny windowsill") == "Cat Asleep on a Sunny Windowsill"
     assert title_from_subject("The old pier at dawn; gulls overhead") == "Old Pier at Dawn"
     assert title_from_subject("") == ""
+
+
+
+def test_a_title_is_not_cut_to_one_word() -> None:
+    # qwen's subject "A dynamic, layered composition..." was renamed just "Dynamic".
+    subject = "A dynamic, layered composition featuring translucent, overlapping shapes"
+    assert title_from_subject(subject) == "Dynamic Layered Composition Featuring Translucent Overlapping"
