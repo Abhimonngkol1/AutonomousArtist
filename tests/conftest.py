@@ -20,6 +20,8 @@ def write_offline_config(destination: Path) -> Path:
     raw.setdefault("backends", {}).update(OFFLINE_BACKENDS)
     raw.setdefault("memory", {})["backend"] = "stub"
     raw.setdefault("image_embeddings", {})["backend"] = "stub"
+    # Research uses the faked Wikipedia client, never the open web.
+    raw.setdefault("sources", {})["research_backend"] = "wikipedia"
     # Tests that need human approval switch it on explicitly.
     raw.setdefault("safety", {})["require_human_approval"] = False
     destination.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")

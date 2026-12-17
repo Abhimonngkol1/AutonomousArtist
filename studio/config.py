@@ -80,6 +80,9 @@ class SourcesConfig(BaseModel):
         "(local art research; https://www.mediawiki.org/wiki/API:Etiquette)"
     )
     wikipedia_language: str = "en"
+    # web: search the open web first (DuckDuckGo), Wikipedia as the fallback.
+    research_backend: Literal["web", "wikipedia"] = "wikipedia"
+    web_user_agent: str = "StudioAutonomousArtist/0.1 (local art research)"
 
 
 class ImageEmbeddingConfig(BaseModel):

@@ -22,6 +22,7 @@ from ..actions.base import ActionResult, StubAction
 from ..db import Database
 from ..improvement_requests import request_ability
 from ..sources.research import summarize_research
+from ..sources.http import NetworkUnavailableError, SourceRequestError
 from ..sources.wikipedia import AlreadyResearchedError, SearchCandidate
 from ..textsim import shares_a_stem, stem_similarity
 from .params import ResearchParams
@@ -107,7 +108,7 @@ def fresh_topics(
     collected_artists = [
         _artist_name(source.get("artist"))
         for source in reversed(db.list_sources(limit=200))
-        if source.get("provider") != "wikipedia"
+        if source.get("provider") not in ("wikipedia", "web")
     ]
     artists = list(dict.fromkeys(filter(None, collected_artists)))
     # Alternate subjects and artists so neither crowds out the other.
@@ -232,9 +233,11 @@ class ResearchAction(StubAction):
         skip_page_ids = {source["source_id"] for source in known}
         passed_over: list[dict[str, str]] = []
         chosen = None
+        # On the web a topic covered before still has pages the artist has not read.
+        deep = getattr(client, "deep_topics", False)
         for topic in to_try[:MAX_TOPICS_PER_VISIT]:
             covering = covered_by(topic, earlier_topics)
-            if covering is not None:
+            if covering is not None and not deep:
                 passed_over.append({"topic": topic, "why": f"already covered by '{covering}'"})
                 continue
             try:
@@ -245,6 +248,14 @@ class ResearchAction(StubAction):
             chosen, why = pick_relevant_page(topic, candidates, ctx["generate_llm"])
             if chosen is None:
                 passed_over.append({"topic": topic, "why": f"no relevant page: {why[:150]}"})
+                continue
+            try:
+                source = client.fetch(chosen)
+            except SourceRequestError as error:  # robots.txt, too little text, unreachable
+                if isinstance(error, NetworkUnavailableError):
+                    raise
+                passed_over.append({"topic": topic, "why": f"could not read the page: {str(error)[:150]}"})
+                chosen = None
                 continue
             break
         # Topics passed over count as tried: drop them from the queue.
@@ -270,7 +281,6 @@ class ResearchAction(StubAction):
         query = topic
         remaining = [item for item in remaining if not _same(item, query)]
         _write_queue(db, remaining)
-        source = client.fetch(chosen)
         result = summarize_research(
             source,
             db,
@@ -297,7 +307,8 @@ class ResearchAction(StubAction):
                 f"While researching {source.title}",
                 "research",
             )
-        summary = f"Researched {source.title} using Wikipedia."
+        where = "the web" if source.provider == "web" else "Wikipedia"
+        summary = f"Researched {source.title} using {where}."
         if switched_from:
             summary = (
                 f"'{switched_from}' had nothing new for me, so I looked into '{query}' instead. "

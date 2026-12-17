@@ -33,6 +33,7 @@ from .memory.semantic import ImageIndex, SemanticMemory, create_image_index, cre
 from .safety import disk_limit_exceeded, remaining_cap, stop_file_exists, today_key
 from .sources.http import PublicAPIClient
 from .sources.service import InspirationService
+from .sources.web import WebFirstClient, WebResearchClient
 from .sources.wikipedia import WikipediaClient
 from .state import StudioState
 
@@ -77,6 +78,7 @@ class Scheduler:
         self.image_embedder: ImageEmbedder | None = None
         self.inspiration_service: InspirationService | None = None
         self.wikipedia_client: WikipediaClient | None = None
+        self.research_client: WebFirstClient | None = None
         self.diary = Diary(self.db)
         self.decision = DecisionEngine(self.llm)
         self.random = random_source or random.Random()
@@ -228,6 +230,19 @@ class Scheduler:
                 language=self.config.sources.wikipedia_language,
             )
         return self.wikipedia_client
+
+    def _get_research_client(self):
+        """The configured research client: the web first, or Wikipedia alone."""
+        if self.config.sources.research_backend != "web":
+            return self._get_wikipedia_client()
+        if self.research_client is None:
+            http = PublicAPIClient(
+                user_agent=self.config.sources.web_user_agent,
+                timeout_seconds=self.config.sources.request_timeout_seconds,
+                minimum_interval=1.0,  # one request a second: polite to search and sites
+            )
+            self.research_client = WebFirstClient(WebResearchClient(http), self._get_wikipedia_client())
+        return self.research_client
 
     def action_availability(self) -> list[dict[str, Any]]:
         """Report every action with whether it may run now and, if not, why."""
@@ -706,7 +721,7 @@ class Scheduler:
                         "analyze_image": self._analyze_image,
                         "get_image_embedder": self._get_image_embedder,
                         "get_inspiration_service": self._get_inspiration_service,
-                        "get_wikipedia_client": self._get_wikipedia_client,
+                        "get_wikipedia_client": self._get_research_client,
                         "store_image_embedding": self._store_image_embedding,
                         "get_image_backend": self._get_image_backend,
                         "get_sketch_renderer": self._get_sketch_renderer,

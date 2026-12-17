@@ -105,7 +105,7 @@ def summarize_research(
         raise ValueError("Research key points must not be blank.")
 
     db.add_source(
-        provider="wikipedia",
+        provider=source.provider,
         source_id=source.page_id,
         title=source.title,
         artist=None,
@@ -117,7 +117,7 @@ def summarize_research(
     memory.add(
         f"{source.title}: {result.summary}{takeaway}",
         {
-            "source": "wikipedia",
+            "source": source.provider,
             "source_url": source.url,
             "license": source.license,
         },

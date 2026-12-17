@@ -52,6 +52,7 @@ sources:
   max_image_mb: 15
   wikipedia_user_agent: "StudioAutonomousArtist/0.1 (local art research; https://www.mediawiki.org/wiki/API:Etiquette)"
   wikipedia_language: en
+  research_backend: web        # web: DuckDuckGo first, Wikipedia as the fallback
 
 image_embeddings:
   backend: stub

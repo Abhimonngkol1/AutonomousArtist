@@ -10,13 +10,14 @@ from .http import PublicAPIClient, SourceRequestError
 
 @dataclass(frozen=True)
 class ResearchSource:
-    """Wikipedia page summary and attribution details."""
+    """A researched page's text and attribution (Wikipedia, or a web page)."""
 
     page_id: str
     title: str
     url: str
     extract: str
     license: str = "CC BY-SA 4.0 (Wikipedia; attribution required)"
+    provider: str = "wikipedia"
 
 
 @dataclass(frozen=True)

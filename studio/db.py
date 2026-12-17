@@ -633,10 +633,10 @@ class Database:
         return queries
 
     def research_sources(self, limit: int = 200) -> list[dict[str, Any]]:
-        """Return researched (Wikipedia) pages, newest first."""
+        """Return researched pages (Wikipedia and the web), newest first."""
         with self.connect() as connection:
             rows = connection.execute(
-                f"SELECT {SOURCE_COLUMNS} FROM sources WHERE provider = 'wikipedia' "
+                f"SELECT {SOURCE_COLUMNS} FROM sources WHERE provider IN ('wikipedia', 'web') "
                 "ORDER BY id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
