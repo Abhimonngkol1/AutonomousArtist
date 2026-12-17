@@ -8,7 +8,7 @@ from test_phase4 import ScriptedLLM, experiment, make_scheduler, studio_root  # 
 import pytest
 
 from studio.actions.artwork_generation import compose_artwork_plan
-from studio.originality import reject_ignored_request
+from studio.originality import reject_ignored_request, title_from_subject
 from studio.backends.diffusion import painting_prompt
 from studio.backends.imagegen import ArtworkPlan
 
@@ -140,7 +140,7 @@ def test_request_words_match_loosely() -> None:
         reject_ignored_request("white fabric over a landscape", "cat")
 
 
-def test_a_title_copied_from_an_earlier_work_is_sent_back(studio_root: Path) -> None:
+def test_a_title_copied_from_an_earlier_work_is_named_after_the_subject(studio_root: Path) -> None:
     scheduler = make_scheduler(studio_root)
     first = plan_json("a heron in a misty river", "watercolour", "Ethereal Fractals")
     scheduler.llm = scheduler.decision.backend = ScriptedLLM({"artwork_plan": first})
@@ -148,13 +148,18 @@ def test_a_title_copied_from_an_earlier_work_is_sent_back(studio_root: Path) -> 
 
     calls = []
 
-    def copy_then_name(context):
+    def copied_title(context):
         calls.append(context)
-        if len(calls) <= 2:
-            return plan_json("a fox in deep snow", "charcoal", "Ethereal Fractals Reimagined")
-        return plan_json("a fox in deep snow", "charcoal", "Fox in Snow")
+        return plan_json("a fox in deep snow, ears up", "charcoal", "Ethereal Fractals Reimagined")
 
-    scheduler.llm = scheduler.decision.backend = ScriptedLLM({"artwork_plan": copy_then_name})
+    scheduler.llm = scheduler.decision.backend = ScriptedLLM({"artwork_plan": copied_title})
     artwork_id = experiment(scheduler)
-    assert any("name this work after what it shows" in c["user_prompt"] for c in calls[1:])
-    assert scheduler.db.get_artwork(artwork_id)["params"]["plan"]["title"] == "Fox in Snow"
+    # Renamed, without spending a try on it.
+    assert scheduler.db.get_artwork(artwork_id)["params"]["plan"]["title"] == "Fox in Deep Snow"
+    assert not any("title" in c["user_prompt"].split("rejected:")[-1] for c in calls[1:])
+
+
+def test_titles_from_subjects() -> None:
+    assert title_from_subject("a cat asleep on a sunny windowsill") == "Cat Asleep on a Sunny Windowsill"
+    assert title_from_subject("The old pier at dawn; gulls overhead") == "Old Pier at Dawn"
+    assert title_from_subject("") == ""

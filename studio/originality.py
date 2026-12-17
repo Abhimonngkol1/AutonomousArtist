@@ -240,19 +240,37 @@ def _title_opening(title: str) -> str:
     return " ".join(words[:2]) if len(words) >= 2 else ""
 
 
-def reject_reused_title_opening(title: str, own_titles: list[str]) -> None:
-    """Refuse a title that starts like a recent one ("Ethereal Fractals Reimagined XXIV").
+_TITLE_SMALL_WORDS = {"a", "an", "the", "of", "in", "on", "at", "by", "and", "with", "to", "for"}
+TITLE_FROM_SUBJECT_WORDS = 6
 
-    Numbering a copied title keeps it unique but says nothing about the picture,
-    so the model is asked to name what this work shows instead.
+
+def title_from_subject(subject: str) -> str:
+    """A short title naming what the picture shows: "a fox in deep snow" -> "Fox in Deep Snow"."""
+    clause = subject.replace(";", ",").split(",")[0]
+    words = [word.strip(".:!?\"'") for word in clause.split()]
+    words = [word for word in words if word]
+    while words and words[0].casefold() in {"a", "an", "the"}:
+        words.pop(0)
+    words = words[:TITLE_FROM_SUBJECT_WORDS]
+    while len(words) > 1 and words[-1].casefold() in _TITLE_SMALL_WORDS:
+        words.pop()  # "Lighthouse on a Rocky Shore at" -> "... Rocky Shore"
+    return " ".join(
+        word if index and word.casefold() in _TITLE_SMALL_WORDS else word[:1].upper() + word[1:]
+        for index, word in enumerate(words)
+    )
+
+
+def own_title(title: str, subject: str, own_titles: list[str]) -> str:
+    """The title, or one named after the subject if it starts like a recent title.
+
+    A small model copies "Ethereal Fractals Reimagined" from its memories, and a
+    numbered copy says nothing about the picture. Sending the plan back for it
+    spent tries that the picture needed, so the title is renamed instead.
     """
     opening = _title_opening(title)
-    for used in own_titles:
-        if opening and opening == _title_opening(used):
-            raise ValueError(
-                f"your title starts like your earlier work '{used[:120]}'; "
-                "name this work after what it shows"
-            )
+    if opening and any(opening == _title_opening(used) for used in own_titles):
+        return title_from_subject(subject) or title
+    return title
 
 
 _REQUEST_FILLER = {

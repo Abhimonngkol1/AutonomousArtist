@@ -13,7 +13,7 @@ from ..originality import (
     recent_subjects,
     recent_work_summaries,
     reject_recent_subject,
-    reject_reused_title_opening,
+    own_title,
     unused_title,
 )
 from ..layouts import pick_layout
@@ -63,12 +63,12 @@ class ExperimentAction(StubAction):
             # unless this is the last try (a repeat beats losing the work).
             if not final_attempt:
                 reject_recent_subject(plan.subject, own_subjects)
-                # A copied title ("Ethereal Fractals Reimagined XXIV") says nothing
-                # about the picture; ask for one that names what it shows.
-                reject_reused_title_opening(plan.title, own_titles)
             # The picture matters more than the name: a reused title is numbered
             # rather than wasting a try (the novelty check guards the picture).
-            plan = plan.model_copy(update={"title": unused_title(plan.title, own_titles)})
+            # A title copied from an earlier work ("Ethereal Fractals Reimagined
+            # XXIV") is renamed after the subject, so it says what the picture shows.
+            title = own_title(plan.title, plan.subject, own_titles)
+            plan = plan.model_copy(update={"title": unused_title(title, own_titles)})
             novelty, nearest = plan_novelty(plan, ctx)
             measured["novelty"] = novelty
             if novelty < MIN_SKETCH_NOVELTY and nearest is not None:

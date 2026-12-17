@@ -52,3 +52,18 @@ def test_the_cli_files_a_system_request(studio_root: Path, capsys) -> None:
     assert "new request" in capsys.readouterr().out
     assert main(["--config", config, "health", "--last", "10"]) == 0
     assert '"open_system_requests"' in capsys.readouterr().out
+
+
+def test_research_rests_after_visits_that_find_nothing_new(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    db = scheduler.db
+    log(db, "research", "skipped", "Nothing new to research: 'a'.")
+    assert scheduler._fruitless_research() is None  # one empty visit is fine
+    log(db, "read_book", "ok", "Read a part.")
+    log(db, "research", "skipped", "Nothing new to research: 'b'.")
+    assert "found nothing new" in scheduler._fruitless_research()
+    research = next(i for i in scheduler.action_availability() if i["name"] == "research")
+    assert not research["artist_may_choose"]  # (boredom may give its own reason first)
+    for _ in range(10):
+        log(db, "read_book", "ok", "Read a part.")
+    assert scheduler._fruitless_research() is None  # rested long enough

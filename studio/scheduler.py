@@ -43,6 +43,11 @@ NON_CHOICE_EVENTS = {"consolidation", "approve", "reject"}
 ONLINE_ACTIONS = ("seek_inspiration", "research")
 # Mood turns restless a little before boredom blocks an action.
 RESTLESS_FRACTION = 0.8
+# After this many research visits in a row find nothing new, research rests...
+FRUITLESS_RESEARCH_VISITS = 2
+# ...until this many other events have happened (the artist kept asking for the
+# same covered themes, and a quarter of all ticks were skipped research).
+RESEARCH_REST_EVENTS = 10
 
 
 class Scheduler:
@@ -345,6 +350,24 @@ class Scheduler:
         )
         self.db.set_state("mood", mood)
 
+    def _fruitless_research(self) -> str | None:
+        """Why research should rest, if its last visits all found nothing new."""
+        events = self.db.last_events(RESEARCH_REST_EVENTS + 40)
+        visits = [i for i, event in enumerate(events) if event["action"] == "research"]
+        last = visits[-FRUITLESS_RESEARCH_VISITS:]
+        if len(last) < FRUITLESS_RESEARCH_VISITS:
+            return None
+        if not all(events[i]["status"] == "skipped" for i in last):
+            return None
+        since = len(events) - 1 - last[-1]
+        if since >= RESEARCH_REST_EVENTS:
+            return None
+        return (
+            f"your last {FRUITLESS_RESEARCH_VISITS} research visits found nothing new; "
+            f"do {RESEARCH_REST_EVENTS - since} other thing(s) first, and then research "
+            "a subject you have never looked into"
+        )
+
     def _behaviour_nudges(self) -> dict[str, str]:
         """Return {action: reason} for actions the artist should not pick right now."""
         rules = self.config.behaviour
@@ -412,6 +435,9 @@ class Scheduler:
                         f"bored of {name} (boredom {level:.2f}); do something different "
                         "and come back to it later",
                     )
+        fruitless = self._fruitless_research()
+        if fruitless:
+            nudges.setdefault("research", fruitless)
         return nudges
 
     def allowed_actions(self) -> list[StubAction]:

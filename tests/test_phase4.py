@@ -477,14 +477,16 @@ def test_sixty_offline_ticks_run_the_full_pipeline_without_errors(studio_root: P
     assert (studio_root / "data" / "gallery" / "index.html").is_file()
 
 
-def test_reused_title_is_numbered_on_the_last_try(studio_root: Path) -> None:
+def test_reused_title_is_named_after_the_subject(studio_root: Path) -> None:
+    from studio.originality import title_from_subject
+
     scheduler = make_scheduler(studio_root)
     first = experiment(scheduler)
     plan = scheduler.db.get_artwork(first)["params"]["plan"]
     scheduler.llm = scheduler.decision.backend = ScriptedPlanLLM(json.dumps(plan))
     second = experiment(scheduler)
     title = scheduler.db.get_artwork(second)["params"]["plan"]["title"]
-    assert title == f"{plan['title']} II"
+    assert title == title_from_subject(plan["subject"]) == "Lighthouse on a Rocky Shore"
 
 
 def test_unused_title_counts_up() -> None:
