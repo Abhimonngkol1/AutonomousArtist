@@ -4,7 +4,10 @@ A plan is data, not code: a background colour and a list of bounded drawing
 operations. Besides hard-edged primitives (line, rectangle, ellipse, polygon)
 the artist has painterly ones: smooth curves and blobs, tapered brush strokes,
 linear gradients and radial glows, and on any operation opacity (for layering
-and glazing) and blur (for soft edges, atmosphere, and depth).
+and glazing) and blur (for soft edges, atmosphere, and depth). A shape may carry
+a texture (grain, hatching, crosshatch, stipple) inside it, and the whole
+picture may sit on a surface (paper or canvas). Textures are drawn with Pillow
+alone and seeded from the plan, so the same plan always gives the same picture.
 """
 
 from __future__ import annotations
@@ -31,6 +34,8 @@ SMOOTH_KINDS = {"curve", "blob", "stroke"}
 BOX_KINDS = {"rectangle", "ellipse", "gradient", "glow"}
 SPLINE_STEPS = 16
 NEEDS_FILL = {"line", "curve", "stroke", "blob", "gradient", "glow"}
+Texture = Literal["none", "grain", "hatching", "crosshatch", "stipple"]
+Surface = Literal["none", "paper", "canvas"]
 
 
 class DrawingOperation(BaseModel):
@@ -51,6 +56,11 @@ class DrawingOperation(BaseModel):
     )
     opacity: float = Field(default=1.0, ge=0.05, le=1.0, description="1 opaque, 0.05 faint")
     blur: int = Field(default=0, ge=0, le=24, description="soften the edges (0 sharp)")
+    texture: Texture = Field(
+        default="none",
+        description="marks inside the shape: grain (mottled), hatching or crosshatch "
+        "(pen lines), stipple (dots)",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -105,6 +115,9 @@ class ArtworkPlan(BaseModel):
     artist_note: str = Field(min_length=1, max_length=500)
     composition: str = Field(min_length=1, max_length=500)
     background: Color
+    surface: Surface = Field(
+        default="none", description="what the picture is made on: paper grain or woven canvas"
+    )
     operations: list[DrawingOperation] = Field(min_length=1, max_length=MAX_PLAN_OPERATIONS)
 
     @field_validator("title", "artist_note", "composition")
@@ -126,6 +139,11 @@ class ImageBackend(Protocol):
 
     def render(self, plan: ArtworkPlan, size: int) -> bytes:
         """Return a PNG image without writing to disk."""
+
+
+def _seed(*parts: str) -> int:
+    """A stable seed from text, so textures never change between renders."""
+    return int(hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:8], 16)
 
 
 def _rgb(colour: str) -> tuple[int, int, int]:
@@ -176,12 +194,16 @@ class PillowImageBackend:
         image = Image.new("RGBA", (canvas_size, canvas_size), plan.background)
         for operation in plan.operations:
             layer = self._layer(operation, canvas_size)
+            if operation.texture != "none":
+                layer = self._textured(layer, operation)
             if operation.blur:
                 layer = layer.filter(ImageFilter.GaussianBlur(operation.blur * self.SUPER_SAMPLE))
             if operation.opacity < 1:
                 alpha = layer.getchannel("A").point(lambda v: round(v * operation.opacity))
                 layer.putalpha(alpha)
             image = Image.alpha_composite(image, layer)
+        if plan.surface != "none":
+            image = self._on_surface(image, plan.surface, _seed(plan.background, plan.surface))
         image = image.convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
         output = BytesIO()
         image.save(output, format="PNG", optimize=True)
@@ -217,6 +239,61 @@ class PillowImageBackend:
         elif kind == "glow":
             self._glow(layer, operation, bounds)
         return layer
+
+    def _textured(self, layer: Image.Image, operation: DrawingOperation) -> Image.Image:
+        """Add the operation's texture inside its own shape (its alpha is the mask)."""
+        size = layer.size
+        rng = random.Random(_seed(repr(operation.points), operation.texture))
+        alpha = layer.getchannel("A")
+        rgb = layer.convert("RGB")
+        if operation.texture == "grain":
+            noise = Image.frombytes("L", size, rng.randbytes(size[0] * size[1]))
+            noise = noise.filter(ImageFilter.GaussianBlur(self.SUPER_SAMPLE))
+            noise = noise.point(lambda v: 128 + (v - 128) * 3)  # blurring flattens it; restore contrast
+            textured = ImageChops.soft_light(rgb, Image.merge("RGB", (noise,) * 3))
+        else:
+            # Ink a little darker than the shape's own colour, so marks read as shading.
+            ink = Image.eval(rgb, lambda v: round(v * 0.55))
+            marks = Image.new("L", size, 0)
+            draw = ImageDraw.Draw(marks)
+            gap, line = 7 * self.SUPER_SAMPLE, self.SUPER_SAMPLE
+            if operation.texture in {"hatching", "crosshatch"}:
+                for start in range(-size[1], size[0], gap):
+                    draw.line([(start, size[1]), (start + size[1], 0)], fill=255, width=line)
+                    if operation.texture == "crosshatch":
+                        draw.line([(start, 0), (start + size[1], size[1])], fill=255, width=line)
+            else:  # stipple
+                radius = self.SUPER_SAMPLE
+                for _ in range(size[0] * size[1] // (gap * gap)):
+                    x, y = rng.randrange(size[0]), rng.randrange(size[1])
+                    draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=255)
+            textured = Image.composite(ink, rgb, marks)
+        textured.putalpha(alpha)
+        return textured
+
+    def _on_surface(self, image: Image.Image, surface: str, seed: int) -> Image.Image:
+        """The whole picture on paper (soft grain) or canvas (a woven crosshatch)."""
+        size = image.size
+        if surface == "paper":
+            rng = random.Random(seed)
+            fibre = Image.frombytes("L", size, rng.randbytes(size[0] * size[1]))
+            fibre = fibre.filter(ImageFilter.GaussianBlur(1.5 * self.SUPER_SAMPLE))
+            fibre = fibre.point(lambda v: 128 + (v - 128) * 2)
+        else:
+            tile = Image.new("L", (4 * self.SUPER_SAMPLE,) * 2, 128)
+            weave = ImageDraw.Draw(tile)
+            half = 2 * self.SUPER_SAMPLE
+            weave.rectangle((0, 0, half - 1, half - 1), fill=150)
+            weave.rectangle((half, half, 2 * half - 1, 2 * half - 1), fill=150)
+            weave.line([(0, 0), (2 * half, 0)], fill=104)
+            fibre = Image.new("L", size)
+            for x in range(0, size[0], tile.width):
+                for y in range(0, size[1], tile.height):
+                    fibre.paste(tile, (x, y))
+        alpha = image.getchannel("A")
+        surfaced = ImageChops.soft_light(image.convert("RGB"), Image.merge("RGB", (fibre,) * 3))
+        surfaced.putalpha(alpha)
+        return surfaced
 
     @staticmethod
     def _stroke(draw: ImageDraw.ImageDraw, operation: DrawingOperation, path, width: int) -> None:

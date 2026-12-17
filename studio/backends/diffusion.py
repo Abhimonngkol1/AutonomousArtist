@@ -52,6 +52,9 @@ class OutOfGpuMemoryError(DiffusionUnavailableError):
     """The GPU ran out of memory even in low-memory mode."""
 
 
+SURFACE_WORDS = {"paper": "on textured paper", "canvas": "on canvas, visible weave"}
+
+
 def painting_prompt(plan: ArtworkPlan, style: str) -> str:
     """What to paint, in the artist's own words, first (CLIP reads ~77 tokens).
 
@@ -60,7 +63,10 @@ def painting_prompt(plan: ArtworkPlan, style: str) -> str:
     plans without one are painted from title and composition plus the house style.
     """
     if plan.subject:
-        words = ", ".join(part for part in (plan.subject, plan.medium) if part)
+        # The sketch's fine texture is mostly repainted, so the surface is named:
+        # it is what makes the painting show paper grain or canvas weave.
+        surface = SURFACE_WORDS.get(plan.surface, "")
+        words = ", ".join(part for part in (plan.subject, plan.medium, surface) if part)
         return words[:MAX_PROMPT_CHARS]
     words = f"{plan.title}. {plan.composition}"
     return f"{words[:MAX_PROMPT_CHARS]}, {style}".strip(", ")

@@ -30,8 +30,9 @@ from .textsim import similarity, stem_similarity
 MY_ABILITIES = (
     "I paint by listing shapes on a 512x512 canvas: lines, rectangles, ellipses, "
     "polygons, smooth curves and blobs, tapered brush strokes, linear gradients and "
-    "radial glows, each with optional transparency and blur; I have no textures, "
-    "photos, or per-pixel painting. "
+    "radial glows, each with optional transparency, blur, and a texture inside it "
+    "(grain, hatching, crosshatch, stipple), on a paper or canvas surface; I have no "
+    "photos or per-pixel painting. "
     "I can browse open-access museum collections (Met, Cleveland), look at an image "
     "with a small vision model, read Wikipedia summaries, read art books from my "
     "library, and critique my own work."
