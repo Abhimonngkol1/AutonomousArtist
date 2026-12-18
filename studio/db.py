@@ -644,6 +644,25 @@ class Database:
                     break
         return queries
 
+    def fruitless_research_topics(self, limit: int = 500) -> list[str]:
+        """Topics an earlier research visit tried and found nothing for, newest first."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT result_json FROM events WHERE action = 'research' AND status = 'skipped' "
+                "ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        topics: list[str] = []
+        for row in rows:
+            try:
+                data = json.loads(row["result_json"] or "{}").get("data") or {}
+            except (json.JSONDecodeError, AttributeError):
+                continue
+            tried = data.get("topics_tried") if isinstance(data, dict) else None
+            if isinstance(tried, list):
+                topics.extend(t.strip() for t in tried if isinstance(t, str) and t.strip())
+        return topics
+
     def research_sources(self, limit: int = 200) -> list[dict[str, Any]]:
         """Return researched pages (Wikipedia and the web), newest first."""
         with self.connect() as connection:

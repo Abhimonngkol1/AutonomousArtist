@@ -235,7 +235,12 @@ class ResearchAction(StubAction):
         chosen = None
         # On the web a topic covered before still has pages the artist has not read.
         deep = getattr(client, "deep_topics", False)
+        # ...but a topic that found nothing before would find nothing again.
+        fruitless = db.fruitless_research_topics()
         for topic in to_try[:MAX_TOPICS_PER_VISIT]:
+            if any(_same(topic, earlier) for earlier in fruitless):
+                passed_over.append({"topic": topic, "why": "it found nothing when I tried it before"})
+                continue
             covering = covered_by(topic, earlier_topics)
             if covering is not None and not deep:
                 passed_over.append({"topic": topic, "why": f"already covered by '{covering}'"})

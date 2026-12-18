@@ -119,3 +119,26 @@ def test_research_goes_deeper_into_a_covered_topic_on_the_web(studio_root: Path)
     assert second["status"] == "ok", second["error"] or second["result"]["summary"]
     assert {s["provider"] for s in scheduler.db.research_sources()} == {"web"}
     assert {s["url"] for s in scheduler.db.research_sources()} == set(pages)
+
+
+def test_a_topic_that_found_nothing_is_not_searched_again(studio_root: Path) -> None:
+    web = FakeWeb({"https://ink.example/hatching": ARTICLE})
+    llm = ScriptedLLM({"research_pick": json.dumps({"index": None, "why": "Nothing is about it."})})
+    scheduler = make_scheduler(studio_root, llm)
+    client = WebFirstClient(WebResearchClient(web), None)
+    scheduler._get_research_client = lambda: client
+    topic = "unconventional materials in abstract art"
+
+    scheduler.run_tick(force_action="research", action_params={"query": topic})
+    assert last_event(scheduler)["status"] == "skipped"
+    searches = sum(url.startswith("https://html.duckduckgo.com/") for url in web.fetched)
+
+    # The web skips the "covered" check, but a topic that came up empty stays empty.
+    scheduler.run_tick(force_action="research", action_params={"query": topic})
+    again = last_event(scheduler)
+    assert again["status"] == "skipped"
+    assert "found nothing when I tried it before" in again["result"]["summary"]
+    searched_for_it = [
+        url for url in web.fetched[searches:] if quote(topic.split()[0]) in url
+    ]
+    assert searched_for_it == []
