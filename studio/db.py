@@ -32,6 +32,8 @@ MIGRATION_COLUMNS = {
     "books": {"kind": "TEXT NOT NULL DEFAULT 'art'"},
 }
 BOOK_KINDS = ("art", "inspiration")
+# Series the artist may keep going at once; each gets its turn.
+MAX_OPEN_SERIES = 3
 SOURCE_COLUMNS = (
     "id, provider, source_id, title, artist, url, license, local_path, fetched_at, metadata_json"
 )
@@ -500,9 +502,11 @@ class Database:
         return dict(row) if row else None
 
     def start_series(self, theme: str, goal: str, planned_count: int, seed: str = "") -> int:
-        """Open a new series of related works. Only one series is open at a time."""
-        if self.open_series() is not None:
-            raise ValueError("A series is already open; end it before starting another.")
+        """Open a new series of related works, alongside any already open."""
+        if len(self.open_series()) >= MAX_OPEN_SERIES:
+            raise ValueError(
+                f"{MAX_OPEN_SERIES} series are already open; finish one before starting another."
+            )
         with self.connect() as connection:
             cursor = connection.execute(
                 "INSERT INTO series(created_at, theme, goal, seed, planned_count) "
@@ -511,13 +515,13 @@ class Database:
             )
             return int(cursor.lastrowid)
 
-    def open_series(self) -> dict[str, Any] | None:
-        """The series the artist is working on, with how many works it holds."""
+    def open_series(self) -> list[dict[str, Any]]:
+        """The series the artist is working on, oldest first, with their work counts."""
         with self.connect() as connection:
-            row = connection.execute(
-                "SELECT * FROM series WHERE status = 'open' ORDER BY id DESC LIMIT 1"
-            ).fetchone()
-        return self._with_work_count(dict(row)) if row else None
+            rows = connection.execute(
+                "SELECT * FROM series WHERE status = 'open' ORDER BY id"
+            ).fetchall()
+        return [self._with_work_count(dict(row)) for row in rows]
 
     def get_series(self, series_id: int) -> dict[str, Any] | None:
         with self.connect() as connection:
@@ -553,6 +557,14 @@ class Database:
                 (timestamp,),
             ).fetchone()
         return int(row["n"])
+
+    def last_free_sketch_id(self) -> int:
+        """The newest sketch outside any series (0 if none)."""
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT MAX(id) AS n FROM artworks WHERE stage = 'sketch' AND series_id IS NULL"
+            ).fetchone()
+        return int(row["n"] or 0)
 
     def set_artwork_series(self, artwork_id: int, series_id: int | None) -> None:
         self._update_artwork(artwork_id, {"series_id": series_id})

@@ -6,13 +6,13 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..actions.base import ActionResult, StubAction
-from ..db import Database
+from ..db import MAX_OPEN_SERIES, Database
 from ..safety import quote_untrusted_text
 from ..series import (
     MAX_SERIES_SIZE,
     MIN_SERIES_SIZE,
+    open_series_progress,
     series_ideas,
-    series_progress,
 )
 from ..state import StudioState
 from .params import ActionParams, _text
@@ -31,6 +31,14 @@ class StartSeriesParams(ActionParams):
         le=MAX_SERIES_SIZE,
         description=f"optional: how many works, {MIN_SERIES_SIZE}-{MAX_SERIES_SIZE}",
         validation_alias="size",
+    )
+
+
+class EndSeriesParams(ActionParams):
+    series_id: int | None = Field(
+        default=None,
+        description="optional: which open series to end; leave it out to end one that has all its works",
+        validation_alias="series_id",
     )
 
 
@@ -69,16 +77,17 @@ class StartSeriesAction(StubAction):
     params_model = StartSeriesParams
     description = (
         "Start a series: 3-6 related works around one theme drawn from what you have been "
-        "researching, reading, or hearing from your caretaker. Your next experiments "
-        "become parts of it until you end it."
+        "researching, reading, or hearing from your caretaker. It runs alongside any "
+        f"series already open (up to {MAX_OPEN_SERIES}); your experiments take turns "
+        "between your series and free sketches."
     )
     energy_change = -3.0
 
     def preconditions(self, state: StudioState, db: Database) -> tuple[bool, str]:
-        progress = series_progress(db)
-        if progress is not None:
-            return False, f"the series '{progress['theme']}' is still open"
-        return True, "no series is open"
+        open_now = db.open_series()
+        if len(open_now) >= MAX_OPEN_SERIES:
+            return False, f"{len(open_now)} series are open, the most at once"
+        return True, f"{len(open_now)} of {MAX_OPEN_SERIES} series open"
 
     def run(self, params: dict[str, Any], ctx: dict[str, Any]) -> ActionResult:
         db: Database = ctx["db"]
@@ -147,26 +156,36 @@ def _work_summary(work: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def series_to_end(db: Database, series_id: int | None = None) -> dict[str, Any] | None:
+    """The open series to end: the one asked for, else one with all its works, else the oldest."""
+    progress = open_series_progress(db)
+    if series_id is not None:
+        return next((p for p in progress if int(p["id"]) == int(series_id)), None)
+    return next((p for p in progress if p["complete"]), progress[0] if progress else None)
+
+
 class EndSeriesAction(StubAction):
     name = "end_series"
+    params_model = EndSeriesParams
     description = (
-        "End your open series (finished once it has all its works, otherwise abandoned) "
-        "and look back at what changed from its first work to its last."
+        "End a series that has all its works and look back at what changed from its "
+        "first work to its last."
     )
     energy_change = -3.0
 
     def preconditions(self, state: StudioState, db: Database) -> tuple[bool, str]:
-        progress = series_progress(db)
+        progress = series_to_end(db)
         if progress is None:
             return False, "no series is open"
         return True, f"series '{progress['theme']}' has {progress['works_made']}/{progress['planned']} works"
 
     def run(self, params: dict[str, Any], ctx: dict[str, Any]) -> ActionResult:
         db: Database = ctx["db"]
-        series = db.open_series()
-        if series is None:
-            return ActionResult(status="skipped", summary="No series is open.")
-        series_id = int(series["id"])
+        chosen = series_to_end(db, params.get("series_id"))
+        if chosen is None:
+            return ActionResult(status="skipped", summary="No such series is open.")
+        series_id = int(chosen["id"])
+        series = db.get_series(series_id)
         works = [w for w in db.series_artworks(series_id) if w["status"] != "rejected"]
         parts = sum(1 for w in works if w["stage"] == "sketch")
         status = "finished" if parts >= series["planned_count"] else "abandoned"

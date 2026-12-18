@@ -686,18 +686,25 @@ lessons from the book it is reading, your ratings, and its earlier series,
 which it must not repeat. You can also force one with a theme:
 `python -m studio tick --force-action start_series --params '{"theme": "night tides", "size": 4}'`.
 
-While a series is open:
+Up to three series can be open at once, so starting one never means dropping
+another:
 
-- every experiment is its next part ("Part 2 of 4 of your series ...");
+- new sketches take turns: each unfinished series in order of which was worked
+  on longest ago, with a free sketch of the artist's own between them; a new
+  series gets its first part straight away;
+- a prompt you give from the panel always joins an open series as its next part;
 - a revision of a part stays in the series but does not count as a new part;
-- the panel's Studio tab shows **Series: theme (2/4)**.
+- the panel's Studio tab shows **Series: theme (2/4) · other theme (1/5)**, and
+  `data/gallery/series.html` catalogues every series with its works.
 
-When all parts exist, the artist is steered to `end_series`. It can also end a
-series early, and the series is then marked abandoned. Ending writes a
-look-back to the diary and memory: what it explored, how the first and last
-works differ (with their critique scores), what it learned, and what to try
-next. After a series, it makes two free sketches before it may start another,
-so series come and go rather than taking over.
+A series goes on until all its parts exist; the artist is not offered
+`end_series` before that. Once a series is complete it is steered to end it.
+You can still end one early yourself
+(`python -m studio tick --force-action end_series --params '{"series_id": 7}'`),
+and it is then marked abandoned. Ending writes a look-back to the diary and
+memory: what it explored, how the first and last works differ (with their
+critique scores), what it learned, and what to try next. With no series open,
+it makes two free sketches after one ends before it may start another.
 
 ### Phase 4 manual checklist
 

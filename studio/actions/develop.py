@@ -146,10 +146,9 @@ class DevelopAction(StubAction):
 
         layout = parent["params"].get("layout")
         layout = layout if layout in LAYOUTS else None
+        # A revision stays in its parent's series while that series is open.
+        series = series_progress(db, parent.get("series_id"))
         series_id = parent.get("series_id")
-        series = series_progress(db)
-        if series is None or series_id != series["id"]:
-            series = None
         def revise(attempts: int, add_to_parent: bool, previous_rejection: str | None = None):
             return compose_artwork_plan(
                 direction,

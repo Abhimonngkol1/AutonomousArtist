@@ -171,12 +171,12 @@ function renderState() {
       el("dd", { text: s.research_queue.length ? s.research_queue.join(" · ") : "nothing queued" }),
       el("dt", { text: "Series" }),
       el("dd", {
-        text: s.series
-          ? `${s.series.theme} (${s.series.works_made}/${s.series.planned})${s.series.complete ? ", complete, ready to end" : ""}: ${s.series.goal}`
+        text: s.series.length
+          ? s.series.map((x) => `${x.theme} (${x.works_made}/${x.planned}${x.complete ? ", complete, ready to end" : ""})`).join(" · ")
           : s.last_series
             ? `none open. Last: ${s.last_series.theme} (${s.last_series.status})`
             : "none yet",
-        title: s.last_series && !s.series ? s.last_series.reflection : "",
+        title: s.series.length ? s.series.map((x) => `${x.theme}: ${x.goal}`).join("\n") : s.last_series ? s.last_series.reflection : "",
       }),
       el("dt", { text: "Reading" }),
       el("dd", {

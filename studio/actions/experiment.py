@@ -19,7 +19,7 @@ from ..originality import (
 )
 from ..layouts import pick_layout
 from ..library import take_practice_exercise
-from ..series import series_challenge, series_progress
+from ..series import next_series_turn, series_challenge
 from .artwork_generation import compose_artwork_plan, save_artwork
 from .params import CreationParams
 
@@ -46,12 +46,13 @@ class ExperimentAction(StubAction):
             reading = f"Paint what stayed with you from {practice['book']}: {practice['exercise']}"
         elif practice:
             reading = f"Practise what you read in {practice['book']}: {practice['exercise']}"
-        # While a series is open, every new sketch is its next part.
-        series = series_progress(db)
-        if series is not None and not series["complete"]:
+        # Open series and free sketches take turns. A caretaker's request always
+        # joins an open series (it becomes that series' next part).
+        caretaker_request = bool(direction) and not ctx.get("params_from_model", True)
+        series = next_series_turn(db, allow_free=not caretaker_request)
+        if series is not None:
             challenge = series_challenge(series) + (f" Also: {reading}" if reading else "")
         else:
-            series = None
             challenge = reading or pick_challenge(db)
         canvas_colour = pick_canvas_colour(db)
         layout = pick_layout(db)

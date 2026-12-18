@@ -20,7 +20,7 @@ from ..actions.research import read_research_queue
 from ..library import reading_status
 from ..layouts import LAYOUTS
 from ..progress import progress_report
-from ..series import series_progress
+from ..series import open_series_progress
 from ..db import REQUEST_STATUSES
 from ..backends.llm import StubLLM, create_llm_backend
 from ..cli import collect_doctor_checks, review_pending
@@ -189,7 +189,7 @@ class StudioApp:
             },
             "research_queue": read_research_queue(db),
             "reading": reading_status(db),
-            "series": series_progress(db),
+            "series": open_series_progress(db),
             "last_series": next(
                 ({"theme": x["theme"], "status": x["status"], "reflection": x["reflection"]}
                  for x in db.list_series(limit=1) if x["status"] != "open"),
