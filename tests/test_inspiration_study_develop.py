@@ -315,6 +315,18 @@ def test_painting_onto_a_full_parent_makes_room_for_the_new_shapes() -> None:
     assert [op["points"][0] for op in merged[-2:]] == [[500, 500], [600, 600]]
 
 
+def test_painting_back_only_the_parents_own_shapes_is_named_as_such() -> None:
+    from studio.actions.artwork_generation import paint_onto_parent
+
+    sun = {"kind": "ellipse", "points": [[400, 400], [600, 600]], "fill": "#FF9900"}
+    parent = plan_dict(operations=[sun])
+    with pytest.raises(ValueError, match="already in picture_so_far"):
+        paint_onto_parent(parent, ArtworkPlan.model_validate(plan_dict(operations=[sun])))
+    # A new background colour alone is still a change.
+    recoloured = plan_dict(operations=[sun], background="#102030")
+    assert paint_onto_parent(parent, ArtworkPlan.model_validate(recoloured)).background == "#102030"
+
+
 def test_a_new_full_canvas_shape_goes_under_the_parents_picture() -> None:
     from studio.actions.artwork_generation import paint_onto_parent
 

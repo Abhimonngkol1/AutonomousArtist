@@ -231,10 +231,10 @@ class WebFirstClient:
             return self.web.candidates(query, skip_page_ids, limit)
         except SourceRequestError as web_error:
             self.last_web_error = str(web_error)[:300]
-            try:
-                return self.wikipedia.candidates(query, skip_page_ids, limit)
-            except SourceRequestError:
-                raise web_error from None
+            # When Wikipedia fails too, its error is the one to report: it says
+            # whether the internet is down (the web error would always blame the
+            # bot check, and an outage would not be seen as one).
+            return self.wikipedia.candidates(query, skip_page_ids, limit)
 
     def fetch(self, candidate: SearchCandidate) -> ResearchSource:
         if candidate.page_id.startswith("https://"):

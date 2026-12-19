@@ -153,6 +153,11 @@ def paint_onto_parent(parent: dict[str, Any], additions: ArtworkPlan) -> Artwork
         (new_backdrops if _covers_canvas(op) else new_shapes).append(
             op.model_dump(mode="json")
         )
+    if not new_backdrops and not new_shapes and additions.background == parent.get("background"):
+        raise ValueError(
+            "every shape you returned is already in picture_so_far, so nothing changed; "
+            "return only NEW shapes to paint on top of it (at least one large filled shape)"
+        )
     parent_backdrops = 0
     for op in parent_operations:
         try:

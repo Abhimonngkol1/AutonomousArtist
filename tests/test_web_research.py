@@ -142,3 +142,18 @@ def test_a_topic_that_found_nothing_is_not_searched_again(studio_root: Path) -> 
         url for url in web.fetched[searches:] if quote(topic.split()[0]) in url
     ]
     assert searched_for_it == []
+
+
+def test_when_wikipedia_fails_too_its_error_is_reported() -> None:
+    from studio.sources.http import NetworkUnavailableError
+
+    web = FakeWeb({"search": "<html><div class='anomaly-modal'>bot check</div></html>"})
+
+    class Offline:
+        def candidates(self, query, skip_page_ids=(), limit=8):
+            raise NetworkUnavailableError("Could not reach en.wikipedia.org (is the internet down?)")
+
+    client = WebFirstClient(WebResearchClient(web), Offline())
+    with pytest.raises(NetworkUnavailableError):  # seen as an outage, not as the bot check
+        client.candidates("hatching")
+    assert "DuckDuckGo blocked" in client.last_web_error
