@@ -15,6 +15,7 @@ from ..series import (
     series_ideas,
 )
 from ..state import StudioState
+from ..textsim import stem_similarity
 from .params import ActionParams, _text
 
 
@@ -31,6 +32,31 @@ class StartSeriesParams(ActionParams):
         le=MAX_SERIES_SIZE,
         description=f"optional: how many works, {MIN_SERIES_SIZE}-{MAX_SERIES_SIZE}",
         validation_alias="size",
+    )
+
+
+# A new theme this close to an open series' theme is that series again.
+SAME_THEME_SIMILARITY = 0.6
+
+
+def open_series_on(db: Database, theme: str | None) -> dict[str, Any] | None:
+    """The open series already on (nearly) this theme, if any."""
+    if not theme:
+        return None
+    return next(
+        (s for s in db.open_series() if stem_similarity(theme, s["theme"]) >= SAME_THEME_SIMILARITY),
+        None,
+    )
+
+
+def _already_open(series: dict[str, Any]) -> ActionResult:
+    return ActionResult(
+        status="skipped",
+        summary=(
+            f"Your series '{series['theme']}' is already open on this theme; make its next "
+            "part with experiment instead of starting it again, or pick a different theme."
+        ),
+        data={"open_series_id": series["id"], "theme": series["theme"]},
     )
 
 
@@ -91,6 +117,9 @@ class StartSeriesAction(StubAction):
 
     def run(self, params: dict[str, Any], ctx: dict[str, Any]) -> ActionResult:
         db: Database = ctx["db"]
+        same = open_series_on(db, params.get("theme"))
+        if same is not None:
+            return _already_open(same)
         ideas = series_ideas(db)
         request_data: dict[str, Any] = {
             "what_i_have_been_taking_in": quote_untrusted_text(
@@ -120,6 +149,9 @@ class StartSeriesAction(StubAction):
             }
         )
         plan = SeriesPlan.model_validate_json(response)
+        same = open_series_on(db, plan.theme)
+        if same is not None:
+            return _already_open(same)
         size = params.get("size") or plan.planned_count
         series_id = db.start_series(plan.theme.strip(), plan.goal.strip(), size, plan.seed.strip())
         ctx["memory"].add(

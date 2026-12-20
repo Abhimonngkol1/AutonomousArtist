@@ -125,7 +125,8 @@ def test_several_series_go_on_side_by_side(studio_root: Path) -> None:
 
 def test_a_chosen_series_can_be_ended_and_the_open_count_is_capped(studio_root: Path) -> None:
     scheduler = make_scheduler(studio_root)
-    ids = [start(scheduler, theme=f"Theme number {n}")["series_id"] for n in range(MAX_OPEN_SERIES)]
+    themes = ["Harbour fog", "Orchard at noon", "Glass and rain", "Winter kitchens"][:MAX_OPEN_SERIES]
+    ids = [start(scheduler, theme=theme)["series_id"] for theme in themes]
     with pytest.raises(ValueError):
         scheduler.db.start_series("Another", "goal text here", 3)
     assert forced(scheduler, "start_series")["status"] == "error"
@@ -188,3 +189,16 @@ def test_each_series_has_its_own_catalogue_in_the_gallery(studio_root: Path) -> 
     assert 'href="series.html"' in (studio_root / "data" / "gallery" / "index.html").read_text(
         encoding="utf-8"
     )
+
+
+def test_a_series_is_not_started_again_while_it_is_open(studio_root: Path) -> None:
+    scheduler = make_scheduler(studio_root)
+    first = start(scheduler, theme="Abstract Forms and Organic Elements")["series_id"]
+    scheduler.run_tick(
+        force_action="start_series", action_params={"theme": "abstract forms and organic elements"}
+    )
+    event = scheduler.db.last_events(1)[0]
+    assert event["status"] == "skipped"
+    assert "already open" in event["result"]["summary"]
+    assert [s["id"] for s in scheduler.db.open_series()] == [first]
+    start(scheduler, theme="Oku no Hosomichi")  # a different theme is fine
