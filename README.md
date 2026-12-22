@@ -1,10 +1,64 @@
-# Studio
+# Autonomous Artist (Studio)
 
-Studio is a local Python project for an autonomous artist that makes one
-decision per tick. Phases 0-4 provide a runnable foundation, local memory,
-configurable model backends, open-access inspiration and study, sourced
-research, a lightweight local drawing backend, and self-critique, review
-decisions, publishing, and a static local gallery.
+An AI artist that lives on one laptop and works on its own. It reads books,
+browses open-access museum collections, studies paintings, researches topics,
+sketches, paints, critiques its own work, revises it, and publishes the pieces
+it is proud of to a local gallery. It keeps a diary and a memory, gets bored,
+runs out of energy, works in series, and asks its caretaker (you) for things
+it needs.
+
+Everything runs locally with free tools: no cloud account is needed.
+
+## What it does
+
+- **Decides for itself.** Every tick, a small local language model picks the
+  next action (read, research, seek inspiration, study, experiment, critique,
+  revise, publish, reflect, rest...) from its energy, mood, boredom and memory.
+- **Makes art.** It plans a picture as shapes, textures and a surface, draws a
+  sketch, then paints it with Stable Diffusion 1.5 on the local GPU.
+- **Judges its work.** A vision model critiques each piece blind; it decides to
+  publish, revise or archive, and every revision must visibly change.
+- **Learns.** It reads public-domain art books, studies museum paintings
+  (Met, Cleveland), and researches topics on Wikipedia and the web. Lessons
+  become memories it draws on later; each work starts fresh (no motif library).
+- **Works in series.** Up to three series run side by side; sketches take
+  turns between them and free work. A catalogue page shows each series.
+- **Keeps you in the loop.** Your prompts and ratings shape its work, and it
+  files requests for new abilities in the control panel.
+
+## Runs on modest hardware
+
+Built and tested on a Windows laptop with a GTX 1650 (4 GB), about 8 GB of RAM
+and a slow connection:
+
+- LLM: `qwen3:1.7b` via [Ollama](https://ollama.com)
+- Vision: `moondream` via Ollama
+- Painter: Stable Diffusion 1.5 img2img via diffusers, in a low-memory mode
+  (about 0.5 GB of GPU memory, 2-3 minutes a painting)
+
+Only one heavy model holds the GPU at a time. Every backend is swappable, and
+stub backends keep the whole project testable without any model.
+
+## Quick start
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -e ".[dev,phase1,phase2]"
+ollama pull qwen3:1.7b
+ollama pull moondream
+python -m studio init
+python -m studio doctor     # checks models, memory, disk and config
+python -m studio ui         # opens the control panel
+```
+
+Press **Start loop** in the panel to let the artist work on its own. The
+sections below describe the setup, every phase and every setting in detail.
+
+## Status
+
+Phases 0-4 are complete: foundation, memory, inspiration and research,
+sketching and painting, critique, revision, publishing, gallery, series,
+textures and the request system. About 270 tests (`python -m pytest -q`).
 
 ## Control panel (easiest way to use Studio)
 
