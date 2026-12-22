@@ -77,7 +77,7 @@ class SeekParams(ActionParams):
         description="met (Metropolitan Museum) or cma (Cleveland Museum of Art); "
         "default picks one; local uses your own folder",
     )
-    count: int | None = Field(default=None, ge=1, le=3, description="1-3 images; default 1")
+    count: int | None = Field(default=None, ge=1, le=3, description="1-3 images; default 3")
 
 
 class StudyParams(ActionParams):

@@ -160,6 +160,16 @@ def test_artist_chooses_from_the_gallery_with_reasons(studio_root: Path) -> None
     assert any("dramatic" in m["text"] for m in scheduler.db.all_memories())
 
 
+def test_a_visit_keeps_up_to_three_works_by_default(studio_root: Path) -> None:
+    llm = ScriptedLLM()
+    scheduler = make_scheduler(studio_root, llm)
+    scheduler.inspiration_service = FakeGallery(candidates())
+    scheduler.run_tick(force_action="seek_inspiration", action_params={"provider": "met"})
+    assert last_event(scheduler)["status"] == "ok"
+    request = next(r for r in llm.requests if r.get("task") == "inspiration_pick")
+    assert request["response_schema"]["properties"]["choices"]["maxItems"] == 3
+
+
 def test_unreadable_choice_falls_back_to_first_works(studio_root: Path) -> None:
     scheduler = make_scheduler(studio_root, ScriptedLLM({"inspiration_pick": "{nope"}))
     gallery = FakeGallery(candidates())

@@ -12,6 +12,9 @@ from .params import SeekParams
 from .review_common import request_validated_json
 
 BROWSE_SIZE = 8
+# Works kept per visit unless asked otherwise: the artist studies each one, and
+# keeping one a visit left it waiting for new pictures (its request #17).
+DEFAULT_PICKS = 3
 DEFAULT_QUERY = "painting"
 GALLERIES = ("met", "cma")
 
@@ -54,7 +57,7 @@ class SeekInspirationAction(StubAction):
 
     def run(self, params: dict[str, Any], ctx: dict[str, Any]) -> ActionResult:
         provider = str(params.get("provider") or random.choice(GALLERIES)).lower()
-        count = int(params.get("count") or 1)
+        count = int(params.get("count") or DEFAULT_PICKS)
         query = str(params.get("query") or DEFAULT_QUERY).strip()
         if len(query) > 200:
             raise ValueError("Inspiration query must be 200 characters or fewer.")
